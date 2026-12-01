@@ -12,6 +12,9 @@ import com.mycompany.ocxrst.service.InventarioService;
 import java.io.File;
 import java.io.IOException;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import javax.swing.JOptionPane;
 import org.apache.poi.ss.usermodel.Row;
@@ -366,7 +369,7 @@ public class INVENTARIOS extends javax.swing.JFrame {
                     botonesAccion.setBorder(javax.swing.BorderFactory.createEmptyBorder(5, 6, 5, 6));
                     javax.swing.JLabel ver = new javax.swing.JLabel(iconoOjo(COLOR_AZUL));
                     ver.setHorizontalAlignment(javax.swing.SwingConstants.CENTER);
-                    ver.setToolTipText("Visualizar producto");
+                    ver.setToolTipText("Ver movimientos");
                     javax.swing.JLabel editar = new javax.swing.JLabel(iconoEditar(COLOR_AZUL));
                     editar.setHorizontalAlignment(javax.swing.SwingConstants.CENTER);
                     editar.setToolTipText("Editar producto");
@@ -528,56 +531,6 @@ public class INVENTARIOS extends javax.swing.JFrame {
                     scroll, new java.awt.Dimension(900, 390), "Aceptar");
         } catch (IOException ex) {
             mostrarError("No se pudo cargar el historial del producto.", ex);
-        }
-    }
-
-    private void mostrarMovimientosInventario(String tipoMovimiento) {
-        javax.swing.table.DefaultTableModel modelo = new javax.swing.table.DefaultTableModel(
-                new String[]{"Fecha", "Tipo", "Documento", "Proveedor / Cliente",
-                    "Cantidad", "Usuario", "Observaciones"}, 0) {
-            @Override public boolean isCellEditable(int fila, int columna) {
-                return false;
-            }
-        };
-        try {
-            agregarMovimientosRecepcion(modelo, null);
-            agregarMovimientosEntradaManual(modelo, null);
-            agregarMovimientosArchivo(modelo, AppConfig.resolveBaseFile("REGISTRODEVOLUCIONES.xlsx"),
-                    null, "Salida", new String[]{"FECHA", "ORDENCOMPRA", "CANTIDAD",
-                        "REGISTRADO_POR", "MOTIVO"});
-            agregarMovimientosArchivo(modelo, AppConfig.resolveBaseFile("REGISTROINCIDENCIAS.xlsx"),
-                    null, "Ajuste", new String[]{"FECHA", "ORDENCOMPRA", "CANTIDAD",
-                        "REGISTRADO_POR", "DESCRIPCION"});
-            for (int indice = modelo.getRowCount() - 1; indice >= 0; indice--) {
-                if (!tipoMovimiento.equals(modelo.getValueAt(indice, 1))) {
-                    modelo.removeRow(indice);
-                }
-            }
-            if (modelo.getRowCount() == 0) {
-                JOptionPane.showMessageDialog(this,
-                        "No hay movimientos de tipo " + tipoMovimiento + " registrados.",
-                        "Historial del inventario", JOptionPane.PLAIN_MESSAGE);
-                return;
-            }
-            javax.swing.JTable tabla = new javax.swing.JTable(modelo);
-            EstiloAplicacion.aplicarEstiloTabla(tabla);
-            tabla.setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
-            tabla.addMouseListener(new java.awt.event.MouseAdapter() {
-                @Override public void mouseClicked(java.awt.event.MouseEvent evento) {
-                    int fila = tabla.rowAtPoint(evento.getPoint());
-                    if (fila >= 0) {
-                        tabla.setRowSelectionInterval(fila, fila);
-                        int filaSeleccionada = tabla.convertRowIndexToModel(fila);
-                        mostrarDetalleMovimiento(tabla, filaSeleccionada);
-                    }
-                }
-            });
-            javax.swing.JScrollPane scroll = new javax.swing.JScrollPane(tabla);
-            scroll.setPreferredSize(new java.awt.Dimension(850, 260));
-            mostrarVentanaMovimiento(tipoMovimiento + " de inventario", scroll,
-                    new java.awt.Dimension(900, 390), "Aceptar");
-        } catch (IOException ex) {
-            mostrarError("No se pudo cargar el historial del inventario.", ex);
         }
     }
 
@@ -846,12 +799,36 @@ public class INVENTARIOS extends javax.swing.JFrame {
         if (!tablaInventarioDashboard.isRowSelected(fila)) {
             tablaInventarioDashboard.setRowSelectionInterval(fila, fila);
         }
+        int filaModelo = tablaInventarioDashboard.convertRowIndexToModel(fila);
+        String codigo = String.valueOf(modeloInventarioDashboard.getValueAt(filaModelo, 0));
         java.util.List<String[]> productos = obtenerProductosSeleccionados();
         if (productos.isEmpty()) {
             return;
         }
 
         javax.swing.JPopupMenu menu = new javax.swing.JPopupMenu();
+        javax.swing.JMenuItem visualizar = new javax.swing.JMenuItem(
+                "Ver movimientos", iconoOjo(COLOR_AZUL));
+        visualizar.addActionListener(e -> verProductoDashboard(codigo));
+        javax.swing.JMenuItem editar = new javax.swing.JMenuItem(
+                "Editar producto", iconoEditar(COLOR_AZUL));
+        editar.addActionListener(e -> mostrarFormularioProducto(codigo));
+        javax.swing.JMenuItem desactivar = new javax.swing.JMenuItem(
+                "Desactivar producto", iconoBasura(COLOR_ROJO));
+        desactivar.addActionListener(e -> {
+            desactivarProducto(codigo);
+            mostrarDashboardInventario();
+        });
+        menu.add(visualizar);
+        javax.swing.JMenuItem compras = new javax.swing.JMenuItem(
+                "Compras del producto", iconoCamion(COLOR_AZUL));
+        compras.addActionListener(e -> mostrarComprasProducto(codigo,
+                String.valueOf(modeloInventarioDashboard.getValueAt(filaModelo, 1))));
+        menu.add(compras);
+        menu.add(editar);
+        menu.add(desactivar);
+        menu.addSeparator();
+
         javax.swing.JMenuItem entrada = new javax.swing.JMenuItem("Crear entrada de inventario");
         entrada.addActionListener(e -> mostrarFormularioEntradaInventario(productos));
         javax.swing.JMenuItem salida = new javax.swing.JMenuItem("Crear salida de inventario");
@@ -863,6 +840,190 @@ public class INVENTARIOS extends javax.swing.JFrame {
         menu.addSeparator();
         menu.add(orden);
         menu.show(evento.getComponent(), evento.getX(), evento.getY());
+    }
+
+    private void mostrarComprasProducto(String codigo, String descripcion) {
+        try {
+            List<CompraProducto> compras = cargarHistorialCompras(codigo);
+            if (compras.isEmpty()) {
+                JOptionPane.showMessageDialog(this,
+                        "No hay compras recibidas para " + codigo + ".",
+                        "Compras del producto", JOptionPane.INFORMATION_MESSAGE);
+                return;
+            }
+
+            CompraProducto resumen = resumirCompras(compras);
+            javax.swing.JDialog dialogo = new javax.swing.JDialog(this,
+                    "Historial de Compras del Producto", false);
+            dialogo.setDefaultCloseOperation(javax.swing.WindowConstants.DISPOSE_ON_CLOSE);
+
+            javax.swing.JPanel contenido = new javax.swing.JPanel(
+                    new java.awt.BorderLayout(0, 12));
+            contenido.setBorder(javax.swing.BorderFactory.createEmptyBorder(14, 14, 12, 14));
+            javax.swing.JLabel encabezado = new javax.swing.JLabel(
+                    "<html><b>" + escaparHtml(codigo) + "</b><br>"
+                    + escaparHtml(descripcion) + "</html>");
+            encabezado.setFont(FUENTE_SUBTITULO);
+            contenido.add(encabezado, java.awt.BorderLayout.NORTH);
+
+            javax.swing.table.DefaultTableModel modelo = new javax.swing.table.DefaultTableModel(
+                    new String[]{"Proveedor", "Órdenes de compra", "Compras",
+                        "Última compra", "Precio unit. (últ.)", "Total comprado"}, 0) {
+                @Override public boolean isCellEditable(int fila, int columna) {
+                    return false;
+                }
+            };
+            for (CompraProducto compra : resumirPorProveedor(compras).values()) {
+                modelo.addRow(new Object[]{compra.proveedor, compra.ordenes,
+                    formatoNumero(compra.cantidad), compra.fecha,
+                    formatoMoneda(compra.precio), formatoMoneda(compra.total)});
+            }
+            javax.swing.JTable tabla = new javax.swing.JTable(modelo);
+            EstiloAplicacion.aplicarEstiloTabla(tabla);
+            tabla.setAutoResizeMode(javax.swing.JTable.AUTO_RESIZE_LAST_COLUMN);
+            contenido.add(new javax.swing.JScrollPane(tabla), java.awt.BorderLayout.CENTER);
+
+            javax.swing.JPanel resumenPanel = new javax.swing.JPanel(
+                    new java.awt.GridLayout(1, 3, 8, 0));
+            resumenPanel.add(crearDatoCompra("Total de compras", formatoNumero(compras.size())));
+            resumenPanel.add(crearDatoCompra("Unidades recibidas",
+                    formatoNumero(resumen.cantidad)));
+            resumenPanel.add(crearDatoCompra("Monto total",
+                    formatoMoneda(resumen.total)));
+            contenido.add(resumenPanel, java.awt.BorderLayout.SOUTH);
+
+            dialogo.add(contenido);
+            dialogo.setSize(900, 430);
+            dialogo.setLocationRelativeTo(this);
+            dialogo.setVisible(true);
+        } catch (IOException ex) {
+            mostrarError("No se pudo cargar el historial de compras.", ex);
+        }
+    }
+
+    private javax.swing.JComponent crearDatoCompra(String titulo, String valor) {
+        javax.swing.JPanel panel = new javax.swing.JPanel(new java.awt.BorderLayout(0, 2));
+        panel.setBorder(javax.swing.BorderFactory.createCompoundBorder(
+                javax.swing.BorderFactory.createLineBorder(COLOR_BORDE_CAMPO),
+                javax.swing.BorderFactory.createEmptyBorder(7, 9, 7, 9)));
+        javax.swing.JLabel etiqueta = new javax.swing.JLabel(titulo);
+        etiqueta.setForeground(COLOR_TEXTO_SECUNDARIO);
+        javax.swing.JLabel dato = new javax.swing.JLabel(valor);
+        dato.setForeground(COLOR_VERDE);
+        dato.setFont(FUENTE_BOTON);
+        panel.add(etiqueta, java.awt.BorderLayout.NORTH);
+        panel.add(dato, java.awt.BorderLayout.CENTER);
+        return panel;
+    }
+
+    private List<CompraProducto> cargarHistorialCompras(String codigo) throws IOException {
+        Map<String, Double> precios = new HashMap<>();
+        File detalle = AppConfig.intOrdenCompraFile();
+        if (detalle.exists()) {
+            try (Workbook libro = cargarLibro(detalle)) {
+                for (Row fila : obtenerHojaInventarios(libro)) {
+                    if (fila.getRowNum() == 0) {
+                        continue;
+                    }
+                    precios.put(leerCelda(fila, 0) + "|" + leerCelda(fila, 1),
+                            numero(leerCelda(fila, 5)));
+                }
+            }
+        }
+
+        List<CompraProducto> resultado = new ArrayList<>();
+        File recepciones = AppConfig.resolveBaseFile("REGISTRORECIBIR.xlsx");
+        if (!recepciones.exists()) {
+            return resultado;
+        }
+        try (Workbook libro = cargarLibro(recepciones)) {
+            for (Row fila : obtenerHojaInventarios(libro)) {
+                if (fila.getRowNum() == 0 || !codigo.equalsIgnoreCase(leerCelda(fila, 6))) {
+                    continue;
+                }
+                String orden = leerCelda(fila, 0);
+                double cantidad = numero(leerCelda(fila, 7));
+                double precio = precios.getOrDefault(orden + "|" + codigo, 0d);
+                resultado.add(new CompraProducto(
+                        resolverNombreProveedor(leerCelda(fila, 1)), orden,
+                        leerCelda(fila, 2), cantidad, precio, cantidad * precio));
+            }
+        }
+        return resultado;
+    }
+
+    private Map<String, CompraProducto> resumirPorProveedor(List<CompraProducto> compras) {
+        Map<String, CompraProducto> resumen = new LinkedHashMap<>();
+        for (CompraProducto compra : compras) {
+            CompraProducto actual = resumen.get(compra.proveedor);
+            if (actual == null) {
+                actual = compra;
+            } else {
+                boolean esMasReciente = fechaCompra(compra.fecha)
+                        .isAfter(fechaCompra(actual.fecha));
+                actual = new CompraProducto(actual.proveedor,
+                        actual.ordenes + ", " + compra.ordenes,
+                        esMasReciente ? compra.fecha : actual.fecha,
+                        actual.cantidad + compra.cantidad,
+                        esMasReciente ? compra.precio : actual.precio,
+                        actual.total + compra.total);
+            }
+            resumen.put(compra.proveedor, actual);
+        }
+        return resumen;
+    }
+
+    private CompraProducto resumirCompras(List<CompraProducto> compras) {
+        double cantidad = 0;
+        double total = 0;
+        for (CompraProducto compra : compras) {
+            cantidad += compra.cantidad;
+            total += compra.total;
+        }
+        return new CompraProducto("", "", "", cantidad, 0, total);
+    }
+
+    private String resolverNombreProveedor(String id) throws IOException {
+        File archivo = AppConfig.proveedoresFile();
+        if (!archivo.exists()) {
+            return id;
+        }
+        try (Workbook libro = cargarLibro(archivo)) {
+            for (Row fila : obtenerHojaInventarios(libro)) {
+                if (fila.getRowNum() > 0 && id.equalsIgnoreCase(leerCelda(fila, 0))) {
+                    return valorONa(leerCelda(fila, 1), id);
+                }
+            }
+        }
+        return valorONa(id, "Proveedor no identificado");
+    }
+
+    private java.time.LocalDate fechaCompra(String fecha) {
+        try {
+            return java.time.LocalDate.parse(fecha,
+                    java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"));
+        } catch (java.time.format.DateTimeParseException ex) {
+            return java.time.LocalDate.MIN;
+        }
+    }
+
+    private static final class CompraProducto {
+        private final String proveedor;
+        private final String ordenes;
+        private final String fecha;
+        private final double cantidad;
+        private final double precio;
+        private final double total;
+
+        private CompraProducto(String proveedor, String ordenes, String fecha,
+                double cantidad, double precio, double total) {
+            this.proveedor = proveedor;
+            this.ordenes = ordenes;
+            this.fecha = fecha;
+            this.cantidad = cantidad;
+            this.precio = precio;
+            this.total = total;
+        }
     }
 
     private java.util.List<String[]> obtenerProductosSeleccionados() {

@@ -15,47 +15,16 @@ import com.mycompany.ocxrst.service.InventarioService;
 import com.mycompany.ocxrst.service.ProveedorService;
 import com.mycompany.ocxrst.service.SesionActual;
 import com.mycompany.ocxrst.service.CalculoOrdenService;
+import com.mycompany.ocxrst.service.CatalogoExcelService;
 import com.mycompany.ocxrst.validation.OrdenCompraValidator;
-import com.itextpdf.io.font.constants.StandardFonts;
-import com.itextpdf.io.image.ImageDataFactory;
-import com.itextpdf.kernel.colors.ColorConstants;
-import com.itextpdf.kernel.colors.DeviceRgb;
-import com.itextpdf.kernel.font.PdfFont;
-import com.itextpdf.kernel.font.PdfFontFactory;
-import com.itextpdf.kernel.geom.PageSize;
-import com.itextpdf.kernel.pdf.PdfDocument;
-import com.itextpdf.kernel.pdf.PdfReader;
-import com.itextpdf.kernel.pdf.PdfWriter;
-import com.itextpdf.forms.PdfAcroForm;
-import com.itextpdf.kernel.geom.Rectangle;
-import com.itextpdf.signatures.BouncyCastleDigest;
-import com.itextpdf.signatures.DigestAlgorithms;
-import com.itextpdf.signatures.IExternalDigest;
-import com.itextpdf.signatures.IExternalSignature;
-import com.itextpdf.signatures.PdfSigner;
-import com.itextpdf.signatures.PrivateKeySignature;
-import com.itextpdf.layout.Document;
-import com.itextpdf.layout.borders.Border;
-import com.itextpdf.layout.borders.SolidBorder;
-import com.itextpdf.layout.element.Cell;
-import com.itextpdf.layout.element.Image;
-import com.itextpdf.layout.element.Paragraph;
-import com.itextpdf.layout.element.Table;
-import com.itextpdf.layout.properties.TextAlignment;
-import com.itextpdf.layout.properties.UnitValue;
-import com.itextpdf.layout.properties.VerticalAlignment;
-import com.itextpdf.layout.element.AreaBreak;
-import com.itextpdf.layout.properties.AreaBreakType;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.security.Key;
 import java.security.KeyStore;
 import java.security.PrivateKey;
-import java.security.Security;
 import java.security.cert.X509Certificate;
 import java.text.SimpleDateFormat;
 import java.util.Locale;
@@ -63,7 +32,6 @@ import javax.swing.JOptionPane;
 import javax.swing.table.DefaultTableModel;
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
-import org.bouncycastle.jce.provider.BouncyCastleProvider;
 /**
  *
  * @author Maria Luisa Martinez
@@ -87,6 +55,7 @@ public class ORDENCOMPRA extends javax.swing.JFrame {
     private static final ProductoProveedorRepository PRODUCTO_PROVEEDOR_REPOSITORY
             = new ProductoProveedorRepository();
     private final ActividadRepository actividadRepository = new ActividadRepository();
+    private final CatalogoExcelService catalogoExcelService = new CatalogoExcelService();
     private final DataFormatter dataFormatter = new DataFormatter();
     private final java.util.Map<String, String> monedaDescMap = new java.util.HashMap<>();
 
@@ -1343,8 +1312,13 @@ public class ORDENCOMPRA extends javax.swing.JFrame {
             @Override public void mouseClicked(java.awt.event.MouseEvent e) {
                 int fila = tabla.rowAtPoint(e.getPoint());
                 int columna = tabla.columnAtPoint(e.getPoint());
-                if (fila < 0 || columna != 7) return;
+                if (fila < 0) return;
                 String numero = String.valueOf(modeloBusqueda.getValueAt(fila, 0));
+                if (e.getClickCount() == 2) {
+                    abrirPdfOrdenDesdeBusqueda(numero);
+                    return;
+                }
+                if (columna != 7) return;
                 java.awt.Rectangle limites = tabla.getCellRect(fila, columna, false);
                 String accion = accionesOrdenes.getOrDefault(numero, "EDITAR");
                 if ("PENDIENTE DE AUTORIZAR".equals(accion)) {
@@ -1417,6 +1391,14 @@ public class ORDENCOMPRA extends javax.swing.JFrame {
             }
         });
         javax.swing.JPopupMenu menuContextual = new javax.swing.JPopupMenu();
+        javax.swing.JMenuItem editarOrden = new javax.swing.JMenuItem("EDITAR");
+        editarOrden.addActionListener(e -> {
+            int filaSeleccionada = tabla.getSelectedRow();
+            if (filaSeleccionada >= 0) {
+                abrirOrdenDesdeBusqueda(String.valueOf(
+                        modeloBusqueda.getValueAt(filaSeleccionada, 0)), true);
+            }
+        });
         javax.swing.JMenuItem solicitarEdicion = new javax.swing.JMenuItem("SOLICITAR EDICIÓN");
         solicitarEdicion.addActionListener(e -> {
             int filaSeleccionada = tabla.getSelectedRow();
@@ -1440,6 +1422,7 @@ public class ORDENCOMPRA extends javax.swing.JFrame {
             if (filaSeleccionada >= 0) {
                 PROVEEDORES.mostrarRecepcionDesdeOrden(this,
                         String.valueOf(modeloBusqueda.getValueAt(filaSeleccionada, 0)));
+                cargarOrdenesEnBusqueda();
             }
         });
         javax.swing.JMenuItem abonarOrden = new javax.swing.JMenuItem("ABONAR");
@@ -1448,8 +1431,10 @@ public class ORDENCOMPRA extends javax.swing.JFrame {
             if (filaSeleccionada >= 0) {
                 PROVEEDORES.mostrarAbonoDesdeOrden(this,
                         String.valueOf(modeloBusqueda.getValueAt(filaSeleccionada, 0)));
+                cargarOrdenesEnBusqueda();
             }
         });
+        menuContextual.add(editarOrden);
         menuContextual.add(solicitarEdicion);
         menuContextual.addSeparator();
         menuContextual.add(cancelarOrden);
@@ -1472,13 +1457,21 @@ public class ORDENCOMPRA extends javax.swing.JFrame {
                 boolean cancelada = "CANCELADA".equals(accionOrden)
                         || "DESACTIVADA".equals(accionOrden);
                 boolean autorizada = estaAutorizadaOrden(numero);
-                if (!autorizada) {
+                boolean pendienteAutorizacion = !autorizada
+                        && "PENDIENTE".equalsIgnoreCase(
+                                String.valueOf(modeloBusqueda.getValueAt(fila, 6)));
+                if (!autorizada && !pendienteAutorizacion) {
                     return;
                 }
+                editarOrden.setVisible(pendienteAutorizacion && !cancelada);
                 solicitarEdicion.setVisible(autorizada && puedeSolicitarEdicion);
                 cancelarOrden.setVisible(autorizada && !cancelada);
                 recibirOrden.setVisible(autorizada && !cancelada);
                 abonarOrden.setVisible(autorizada && !cancelada);
+                recibirOrden.setEnabled(autorizada && !cancelada
+                        && ordenTieneMercanciaPendiente(numero));
+                abonarOrden.setEnabled(autorizada && !cancelada
+                        && ordenTieneSaldoPendiente(numero));
                 menuContextual.show(tabla, evento.getX(), evento.getY());
             }
 
@@ -1513,6 +1506,41 @@ public class ORDENCOMPRA extends javax.swing.JFrame {
             modeloBusqueda, total, totalOrdenesResumen, pendientesResumen, procesoResumen, importeResumen,
             accionesOrdenes});
         return fondo;
+    }
+
+    private boolean ordenTieneMercanciaPendiente(String numero) {
+        return consultarOrden(numero, fila -> !"SI".equalsIgnoreCase(
+                dataFormatter.formatCellValue(fila.getCell(24)).trim()));
+    }
+
+    private boolean ordenTieneSaldoPendiente(String numero) {
+        return consultarOrden(numero, fila -> {
+            double total = CalculoOrdenService.parseNumero(
+                    dataFormatter.formatCellValue(fila.getCell(21)).trim());
+            double abonado = CalculoOrdenService.parseNumero(
+                    dataFormatter.formatCellValue(fila.getCell(22)).trim());
+            return total - abonado > 0.001;
+        });
+    }
+
+    private boolean consultarOrden(String numero,
+            java.util.function.Predicate<Row> condicion) {
+        java.io.File archivo = new java.io.File(RUTA_REGISTROC);
+        if (!archivo.isFile()) {
+            return false;
+        }
+        try (Workbook libro = ORDEN_COMPRA_REPOSITORY.abrirWorkbook(archivo)) {
+            for (Row fila : libro.getSheetAt(0)) {
+                if (fila.getRowNum() > 0
+                        && numero.equals(dataFormatter.formatCellValue(fila.getCell(0)).trim())) {
+                    return condicion.test(fila);
+                }
+            }
+        } catch (IOException ex) {
+            logger.log(java.util.logging.Level.WARNING,
+                    "No se pudo consultar el estado de la orden " + numero + ".", ex);
+        }
+        return false;
     }
 
     private javax.swing.JPanel crearTarjetaResumen(String etiqueta, javax.swing.JLabel valor,
@@ -1827,7 +1855,22 @@ public class ORDENCOMPRA extends javax.swing.JFrame {
                 (javax.swing.table.DefaultTableModel) controles[4], (javax.swing.JLabel) controles[5],
                 (javax.swing.JLabel) controles[6], (javax.swing.JLabel) controles[7],
                 (javax.swing.JLabel) controles[8], (javax.swing.JLabel) controles[9],
-                (java.util.Map<String, String>) controles[10]);
+                obtenerMapaAcciones(controles[10]));
+    }
+
+    private java.util.Map<String, String> obtenerMapaAcciones(Object valor) {
+        if (!(valor instanceof java.util.Map<?, ?> mapa)) {
+            throw new IllegalStateException("El panel de búsqueda no contiene el mapa de acciones.");
+        }
+        for (java.util.Map.Entry<?, ?> entrada : mapa.entrySet()) {
+            if (!(entrada.getKey() instanceof String)
+                    || !(entrada.getValue() instanceof String)) {
+                throw new IllegalStateException("El mapa de acciones contiene datos inválidos.");
+            }
+        }
+        @SuppressWarnings("unchecked")
+        java.util.Map<String, String> mapaTipado = (java.util.Map<String, String>) mapa;
+        return mapaTipado;
     }
 
     private void cancelarOrdenDesdeBusqueda(String numero) {
@@ -2001,20 +2044,13 @@ public class ORDENCOMPRA extends javax.swing.JFrame {
     }
 
     private void solicitarEdicionOrden(String numero) {
-        javax.swing.JTextArea motivo = new javax.swing.JTextArea(4, 34);
-        motivo.setLineWrap(true);
-        motivo.setWrapStyleWord(true);
-        javax.swing.JPanel panel = new javax.swing.JPanel(new java.awt.BorderLayout(0, 8));
-        panel.add(new javax.swing.JLabel(
-                "Indica el motivo por el que solicitas editar la orden " + numero + ":"),
-                java.awt.BorderLayout.NORTH);
-        panel.add(new javax.swing.JScrollPane(motivo), java.awt.BorderLayout.CENTER);
-        int respuesta = JOptionPane.showConfirmDialog(this, panel,
-                "Solicitar edición", JOptionPane.OK_CANCEL_OPTION, JOptionPane.QUESTION_MESSAGE);
-        if (respuesta != JOptionPane.YES_OPTION) {
+        String motivoTexto = EstiloAplicacion.mostrarDialogoTexto(this,
+                "Solicitar edición",
+                "Indica el motivo por el que solicitas editar la orden " + numero + ":",
+                "");
+        if (motivoTexto == null) {
             return;
         }
-        String motivoTexto = motivo.getText().trim();
         if (motivoTexto.isEmpty()) {
             JOptionPane.showMessageDialog(this,
                     "Debes indicar el motivo de la solicitud.",
@@ -2271,7 +2307,7 @@ public class ORDENCOMPRA extends javax.swing.JFrame {
                 }
                 ultimoPdfGenerado = archivoPDF;
                 actualizarEstadoBotonFirma();
-                abrirPdf(archivoPDF);
+                VisorPDF.mostrar(this, archivoPDF);
                 return;
             }
             throw new IOException("No se encontró la orden " + numero + ".");
@@ -3384,230 +3420,86 @@ public class ORDENCOMPRA extends javax.swing.JFrame {
 }
     
     public void cargarPagos() {
-    try (FileInputStream file = new FileInputStream(RUTA_PAGOS)) {
-
-        Workbook workbook = new XSSFWorkbook(file);
-        Sheet sheet = workbook.getSheetAt(0);
-
-        jComboBox6.removeAllItems();
-
-        boolean primeraFila = true;
-
-        for (Row row : sheet) {
-            if (primeraFila) {
-                primeraFila = false;
-                continue;
-            }
-            org.apache.poi.ss.usermodel.Cell cell = row.getCell(0);
-            if (cell != null) {
-                jComboBox6.addItem(cell.toString());
-            }
-        }
-
-        workbook.close();
-        file.close();
-
-    } catch (Exception e) {
-        e.printStackTrace();
+        cargarCatalogo(RUTA_PAGOS, 0, java.util.List.of(jComboBox6));
     }
-}
 
     public void cargarFormaPago() {
-    try (FileInputStream file = new FileInputStream(RUTA_FORMAPAGO)) {
-
-        Workbook workbook = new XSSFWorkbook(file);
-        Sheet sheet = workbook.getSheetAt(0);
-
-        jComboBox7.removeAllItems();
-
-        boolean primeraFila = true;
-
-        for (Row row : sheet) {
-            if (primeraFila) {
-                primeraFila = false;
-                continue;
-            }
-            org.apache.poi.ss.usermodel.Cell cell = row.getCell(0);
-            if (cell != null) {
-                jComboBox7.addItem(cell.toString());
-            }
-        }
-
-        workbook.close();
-        file.close();
-
-    } catch (Exception e) {
-        e.printStackTrace();
+        cargarCatalogo(RUTA_FORMAPAGO, 0, java.util.List.of(jComboBox7));
     }
-}
 
     public void cargarMetodoPago() {
-    try (FileInputStream file = new FileInputStream(RUTA_METODOPAGO)) {
-
-        Workbook workbook = new XSSFWorkbook(file);
-        Sheet sheet = workbook.getSheetAt(0);
-
-        jComboBox8.removeAllItems();
-
-        boolean primeraFila = true;
-
-        for (Row row : sheet) {
-            if (primeraFila) {
-                primeraFila = false;
-                continue;
-            }
-            org.apache.poi.ss.usermodel.Cell cell = row.getCell(0);
-            if (cell != null) {
-                jComboBox8.addItem(cell.toString());
-            }
-        }
-
-        workbook.close();
-        file.close();
-
-    } catch (Exception e) {
-        e.printStackTrace();
+        cargarCatalogo(RUTA_METODOPAGO, 0, java.util.List.of(jComboBox8));
     }
-}
 
     public void cargarCFDI() {
-    try (FileInputStream file = new FileInputStream(RUTA_CFDI)) {
+        cargarCatalogo(RUTA_CFDI, 0, java.util.List.of(jComboBox3));
+    }
 
-        Workbook workbook = new XSSFWorkbook(file);
-        Sheet sheet = workbook.getSheetAt(0);
+    public void cargarUsuario() {
+        cargarCatalogo(RUTA_USUARIOS, 2,
+                java.util.List.of(jComboBox1, jComboBox4, jComboBox5));
+    }
 
-        jComboBox3.removeAllItems();
-
-        boolean primeraFila = true;
-
-        for (Row row : sheet) {
-
-            if (primeraFila) {
-                primeraFila = false; // 👉 saltar encabezado
-                continue;
-            }
-
-            org.apache.poi.ss.usermodel.Cell cell = row.getCell(0); // columna A
-
-            if (cell != null) {
-                jComboBox3.addItem(cell.toString());
-            }
+    private void cargarCatalogo(String ruta, int columna,
+            java.util.List<javax.swing.JComboBox<String>> combos) {
+        for (javax.swing.JComboBox<String> combo : combos) {
+            combo.removeAllItems();
         }
 
-        workbook.close();
-        file.close();
-
-    } catch (Exception e) {
-        e.printStackTrace();
-    }
-}
-     
-      public void cargarUsuario() {
-    try (FileInputStream User = new FileInputStream(RUTA_USUARIOS)) {
-
-        Workbook workbook = new XSSFWorkbook(User);
-        Sheet sheet = workbook.getSheetAt(0);
-
-        jComboBox1.removeAllItems();
-        jComboBox4.removeAllItems();
-        jComboBox5.removeAllItems();
-
-        boolean primeraFila = true;
-
-        for (Row row : sheet) {
-
-            if (primeraFila) {
-                primeraFila = false; // 👉 saltar encabezado
-                continue;
+        try {
+            for (String valor : catalogoExcelService.leerColumna(ruta, columna)) {
+                for (javax.swing.JComboBox<String> combo : combos) {
+                    combo.addItem(valor);
+                }
             }
-
-            org.apache.poi.ss.usermodel.Cell cell = row.getCell(2); // columna A
-
-            if (cell != null) {
-                String valor = cell.toString();
-                jComboBox1.addItem(valor);
-                jComboBox4.addItem(valor);
-                jComboBox5.addItem(valor);
-            }
+        } catch (IOException | RuntimeException ex) {
+            logger.log(java.util.logging.Level.WARNING,
+                    "No se pudo cargar el catálogo desde " + ruta, ex);
         }
-
-        workbook.close();
-        User.close();
-
-    } catch (Exception e) {
-        e.printStackTrace();
     }
-}
     
     public void cargarMoneda() {
-    try (FileInputStream file = new FileInputStream(RUTA_TIPOMONEDA)) {
-
-        Workbook workbook = new XSSFWorkbook(file);
-        Sheet sheet = workbook.getSheetAt(0);
-
         jComboBox2.removeAllItems();
         monedaDescMap.clear();
         monedaLeyendaMap.clear();
 
-        boolean primeraFila = true;
-
-        for (Row row : sheet) {
-            if (primeraFila) {
-                primeraFila = false;
-                continue;
+        try {
+            for (String[] moneda : catalogoExcelService.leerFilas(RUTA_TIPOMONEDA, 0, 1, 2)) {
+                if (moneda[0].isEmpty()) {
+                    continue;
+                }
+                jComboBox2.addItem(moneda[0]);
+                monedaDescMap.put(moneda[0], moneda[1]);
+                monedaLeyendaMap.put(moneda[0], moneda[2]);
             }
-            org.apache.poi.ss.usermodel.Cell col1 = row.getCell(0);
-            org.apache.poi.ss.usermodel.Cell col2 = row.getCell(1);
-            org.apache.poi.ss.usermodel.Cell col3 = row.getCell(2);
-            if (col1 != null) {
-                String clave = col1.toString();
-                String desc = col2 != null ? col2.toString() : "";
-                String leyenda = col3 != null ? col3.toString() : "";
-                jComboBox2.addItem(clave);
-                monedaDescMap.put(clave, desc);
-                monedaLeyendaMap.put(clave, leyenda);
+
+            if (jComboBox2.getItemCount() > 0) {
+                jComboBox2.setSelectedIndex(0);
+                String desc = monedaDescMap.getOrDefault(
+                        jComboBox2.getSelectedItem().toString(), "");
+                jLabel37.setText(desc);
             }
+        } catch (IOException | RuntimeException ex) {
+            logger.log(java.util.logging.Level.WARNING,
+                    "No se pudo cargar el catálogo de monedas", ex);
         }
-
-        workbook.close();
-        file.close();
-
-        if (jComboBox2.getItemCount() > 0) {
-            jComboBox2.setSelectedIndex(0);
-            String desc = monedaDescMap.getOrDefault(jComboBox2.getSelectedItem().toString(), "");
-            jLabel37.setText(desc);
-        }
-
-    } catch (Exception e) {
-        e.printStackTrace();
     }
-}
 
       public void buscarArea(String idBuscado) {
-    try (FileInputStream file = new FileInputStream(RUTA_USUARIOS);
-         Workbook workbook = new XSSFWorkbook(file)) {
-        Sheet sheet = workbook.getSheetAt(0);
-        for (Row row : sheet) {
-            if (row.getRowNum() == 0) continue;
-            org.apache.poi.ss.usermodel.Cell celdaId = row.getCell(2);
-            if (celdaId != null) {
-                String valorCelda = celdaId.toString();
-                if (valorCelda.equalsIgnoreCase(idBuscado)) {
-                    String area= row.getCell(3).toString();
-                    jLabel26.setText(area);
-                   
-                    workbook.close();
+        try {
+            for (String[] usuario : catalogoExcelService.leerFilas(RUTA_USUARIOS, 2, 3)) {
+                if (usuario[0].equalsIgnoreCase(idBuscado)) {
+                    jLabel26.setText(usuario[1]);
                     return;
                 }
             }
+            jLabel26.setText("Proveedor no encontrado");
+        } catch (IOException | RuntimeException ex) {
+            logger.log(java.util.logging.Level.WARNING,
+                    "No se pudo consultar el área del usuario", ex);
+            jLabel26.setText("Error");
         }
-        jLabel26.setText("Proveedor no encontrado");
-        workbook.close();
-    } catch (Exception e) {
-        e.printStackTrace();
-        jLabel26.setText("Error");
     }
-}
       
     private void jTextField3ActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_jTextField3ActionPerformed
         procesarCodigoProducto();
@@ -3792,423 +3684,6 @@ public class ORDENCOMPRA extends javax.swing.JFrame {
     }
 
     @SuppressWarnings("unused")
-    private boolean generarPDF() {
-        String errorValidacion = validarCampos(false);
-        if (errorValidacion != null) {
-            JOptionPane.showMessageDialog(this, errorValidacion,
-                    "Campos incompletos", JOptionPane.WARNING_MESSAGE);
-            return false;
-        }
-
-        String noOrden = jTextField6.getText().trim();
-        String cotizacion = jTextField4.getText().trim();
-        String nombreArchivo = "OrdenCompra#" + noOrden + "_" + cotizacion + ".pdf";
-
-        javax.swing.JFileChooser fc = new javax.swing.JFileChooser();
-        fc.setDialogTitle("Guardar Orden de Compra");
-        fc.setSelectedFile(new File(System.getProperty("user.home") + "\\Desktop\\" + nombreArchivo));
-        fc.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("PDF (*.pdf)", "pdf"));
-        if (fc.showSaveDialog(this) != javax.swing.JFileChooser.APPROVE_OPTION) return false;
-
-        String ruta = fc.getSelectedFile().getAbsolutePath();
-        if (!ruta.toLowerCase().endsWith(".pdf")) ruta += ".pdf";
-
-        File archivoPDF = new File(ruta);
-        if (archivoPDF.exists()) {
-            int reemplazar = JOptionPane.showConfirmDialog(this,
-                    "El PDF '" + archivoPDF.getName() + "' ya existe.\n¿Deseas reemplazarlo?",
-                    "Confirmar reemplazo", JOptionPane.YES_NO_OPTION,
-                    JOptionPane.QUESTION_MESSAGE);
-            if (reemplazar != JOptionPane.YES_OPTION) {
-                return false;
-            }
-        }
-
-        try {
-            PdfWriter  writer = new PdfWriter(ruta);
-            PdfDocument pdfDoc = new PdfDocument(writer);
-
-            float altoPrimeraPagina = calcularAltoPrimeraPagina();
-            PageSize tamanoOrden = new PageSize(PageSize.LETTER.getWidth(), altoPrimeraPagina);
-            Document   doc    = new Document(pdfDoc, tamanoOrden);
-            doc.setMargins(36, 36, 36, 36);
-
-            PdfFont bold  = PdfFontFactory.createFont(StandardFonts.HELVETICA_BOLD);
-            PdfFont plain = PdfFontFactory.createFont(StandardFonts.HELVETICA);
-            DeviceRgb azul      = new DeviceRgb(0, 95, 131);
-            DeviceRgb separadorColor = new DeviceRgb(42, 210, 201);
-            DeviceRgb azulClaro = new DeviceRgb(204, 229, 239);
-            DeviceRgb blanco    = new DeviceRgb(255, 255, 255);
-
-            // ── ENCABEZADO ────────────────────────────────────────────────────
-            Table header = new Table(UnitValue.createPercentArray(new float[]{25, 50, 25}))
-                    .useAllAvailableWidth().setMarginBottom(3);
-
-            Image logo = new Image(ImageDataFactory.create(
-                    AppConfig.recursoBytes("IMAGENES/Logo PDF.png"))).scaleToFit(130, 55);
-            header.addCell(new Cell().add(logo)
-                    .setBorder(Border.NO_BORDER).setPadding(4)
-                    .setVerticalAlignment(VerticalAlignment.MIDDLE));
-
-            header.addCell(new Cell()
-                    .add(new Paragraph("ORDEN DE COMPRA")
-                            .setFont(bold).setFontSize(18).setFontColor(azul)
-                            .setTextAlignment(TextAlignment.CENTER))
-                    .add(new Paragraph("RED SINERGIA DE TELECOMUNICACIONES, S.A. DE C.V.\nAv. Ocote #10 Arboledas Guadalupe, C.P. 72260. RST140517D48\nTELS.: +52 (01 2222) 278842, (01 55) 7823 1585")
-                            .setFont(plain).setFontSize(7).setFontColor(azul)
-                            .setTextAlignment(TextAlignment.CENTER))
-                    .setBorder(Border.NO_BORDER).setPadding(4)
-                    .setVerticalAlignment(VerticalAlignment.MIDDLE));
-
-            header.addCell(new Cell()
-                    .add(new Paragraph(jLabel5.getText())
-                            .setFont(bold).setFontSize(8)
-                            .setTextAlignment(TextAlignment.RIGHT))
-                    .add(new Paragraph("NO.  " + jTextField6.getText())
-                            .setFont(bold).setFontSize(9).setFontColor(azul)
-                            .setTextAlignment(TextAlignment.RIGHT))
-                    .add(new Paragraph("Cotización: " + jTextField4.getText())
-                            .setFont(plain).setFontSize(9)
-                            .setTextAlignment(TextAlignment.RIGHT))
-                    .setBorder(Border.NO_BORDER).setPadding(4)
-                    .setVerticalAlignment(VerticalAlignment.MIDDLE));
-            doc.add(header);
-
-            // Línea separadora azul
-            doc.add(new Paragraph("").setBorderBottom(new SolidBorder(separadorColor, 2)).setMarginBottom(3));
-
-            // ── INFORMACIÓN GENERAL ───────────────────────────────────────────
-            String fecha = "";
-            if (jDateChooser2.getDate() != null) {
-                fecha = formatearFecha(jDateChooser2.getDate());
-            }
-            Object cfdi = jComboBox3.getSelectedItem();
-
-            Table infoGen = new Table(UnitValue.createPercentArray(new float[]{2, 4, 2, 4}))
-                    .useAllAvailableWidth().setMarginBottom(2);
-            addFilaPDF(infoGen, bold, plain, azul,
-                    "FECHA:", fecha,
-                    "PROYECTO:", jTextField2.getText());
-            doc.add(infoGen);
-
-            // ── DATOS DEL PROVEEDOR ───────────────────────────────────────────
-            doc.add(seccionTitulo("DATOS DEL PROVEEDOR", bold, azul));
-
-            Table provTbl = new Table(UnitValue.createPercentArray(new float[]{2, 4, 2, 4}))
-                    .useAllAvailableWidth().setMarginBottom(2);
-            addFilaPDF(provTbl, bold, plain, azul,
-                    "ID PROVEEDOR:", jTextField1.getText(),
-                    "PROVEEDOR:",    jLabel8.getText());
-            // RFC + CONTACTO en columnas izquierdas, DIRECCIÓN en columnas derechas (una sola fila)
-            provTbl.addCell(new Cell()
-                    .add(new Paragraph("RFC:").setFont(bold).setFontSize(8).setFontColor(azul))
-                    .add(new Paragraph("CONTACTO:").setFont(bold).setFontSize(8).setFontColor(azul).setMarginTop(4))
-                    .add(new Paragraph("TELÉFONO:").setFont(bold).setFontSize(8).setFontColor(azul).setMarginTop(4))
-                    .setBorder(Border.NO_BORDER).setPadding(3));
-            provTbl.addCell(new Cell()
-                    .add(new Paragraph(stripHtmlPDF(jLabel30.getText())).setFont(plain).setFontSize(8))
-                    .add(new Paragraph(stripHtmlPDF(jLabel32.getText())).setFont(plain).setFontSize(8).setMarginTop(4))
-                    .add(new Paragraph(proveedorTelefono).setFont(plain).setFontSize(8).setMarginTop(4))
-                    .setBorder(Border.NO_BORDER).setPadding(3).setVerticalAlignment(VerticalAlignment.TOP));
-            provTbl.addCell(new Cell()
-                    .add(new Paragraph("DIRECCIÓN:").setFont(bold).setFontSize(8).setFontColor(azul))
-                    .add(new Paragraph("CORREO:").setFont(bold).setFontSize(8).setFontColor(azul).setMarginTop(25))
-                    .setBorder(Border.NO_BORDER).setPadding(3));
-            provTbl.addCell(new Cell()
-                    .add(new Paragraph(stripHtmlPDF(jLabel15.getText())).setFont(plain).setFontSize(8))
-                    .add(new Paragraph(proveedorCorreo).setFont(plain).setFontSize(8).setMarginTop(4))
-                    .setBorder(Border.NO_BORDER).setPadding(3).setVerticalAlignment(VerticalAlignment.TOP));
-            doc.add(provTbl);
-
-            // ── CONDICIONES COMERCIALES ───────────────────────────────────────
-            doc.add(seccionTitulo("CONDICIONES COMERCIALES", bold, azul));
-
-            Table condTbl = new Table(UnitValue.createPercentArray(new float[]{2, 4, 2, 4}))
-                    .useAllAvailableWidth().setMarginBottom(2);
-            addFilaPDF(condTbl, bold, plain, azul,
-                    "PAGO:", jComboBox6.getSelectedItem() != null ? jComboBox6.getSelectedItem().toString() : "",
-                    "FECHA DE ENTREGA:", formatearFecha(jDateChooserEntrega.getDate()));
-                addFilaPDF(condTbl, bold, plain, azul,
-                    "FECHA DE PAGO:", formatearFecha(jDateChooserPago.getDate()),
-                    "", "");
-            String tipoCambioTexto = jTextField5.getText().trim();
-            if (jTextField5.isVisible() && !tipoCambioTexto.isEmpty()) {
-                String monedaLabel = jComboBox2.getSelectedItem() != null ? jComboBox2.getSelectedItem().toString().toUpperCase() : "USD";
-                addFilaPDF(condTbl, bold, plain, azul,
-                        "TIPO DE CAMBIO:", "1 " + monedaLabel + " = " + tipoCambioTexto + " MXN",
-                        "", "");
-            }
-            doc.add(condTbl);
-
-            // ── DATOS DE LA SOLICITUD ─────────────────────────────────────────
-            doc.add(seccionTitulo("DATOS DE LA SOLICITUD", bold, azul));
-
-            Object solicitante = jComboBox1.getSelectedItem();
-            Table solTbl = new Table(UnitValue.createPercentArray(new float[]{2, 4, 2, 4}))
-                    .useAllAvailableWidth().setMarginBottom(2);
-            addFilaPDF(solTbl, bold, plain, azul,
-                    "SOLICITANTE:", solicitante != null ? solicitante.toString() : "",
-                    "ÁREA:",        jLabel26.getText());
-            doc.add(solTbl);
-
-            // ── TABLA DE PRODUCTOS ────────────────────────────────────────────
-            doc.add(seccionTitulo("PRODUCTOS / SERVICIOS", bold, azul));
-
-            Table prodTbl = new Table(UnitValue.createPercentArray(new float[]{1.5f, 4f, 2f, 1f, 1.5f, 1.5f}))
-                    .useAllAvailableWidth().setMarginBottom(2)
-                    .setKeepTogether(false);
-
-            String[] colHeaders = {"CÓDIGO", "DESCRIPCIÓN", "UNIDAD DE MEDIDA", "CANT.", "PRECIO UNIT.", "IMPORTE"};
-            TextAlignment[] colAligns = {
-                TextAlignment.CENTER, TextAlignment.LEFT, TextAlignment.CENTER,
-                TextAlignment.CENTER, TextAlignment.RIGHT, TextAlignment.RIGHT
-            };
-            for (int c = 0; c < colHeaders.length; c++) {
-                prodTbl.addHeaderCell(new Cell()
-                        .add(new Paragraph(colHeaders[c]).setFont(bold).setFontSize(8)
-                                .setFontColor(ColorConstants.WHITE))
-                        .setBackgroundColor(azul)
-                        .setTextAlignment(colAligns[c])
-                        .setPadding(4));
-            }
-
-            DefaultTableModel modelo = (DefaultTableModel) jTable1.getModel();
-            boolean filaAlterna = false;
-            for (int i = 0; i < modelo.getRowCount(); i++) {
-                Object cod = modelo.getValueAt(i, 0);
-                if (cod == null || cod.toString().trim().isEmpty()) continue;
-                DeviceRgb bgFila = filaAlterna ? azulClaro : blanco;
-                prodTbl.addCell(celdaTablaPDF(cod,                    plain, TextAlignment.CENTER, bgFila));
-                prodTbl.addCell(celdaTablaPDF(modelo.getValueAt(i, 1), plain, TextAlignment.LEFT,   bgFila));
-                prodTbl.addCell(celdaTablaPDF(modelo.getValueAt(i, 2), plain, TextAlignment.CENTER, bgFila));
-                prodTbl.addCell(celdaTablaPDF(modelo.getValueAt(i, 3), plain, TextAlignment.CENTER, bgFila));
-                prodTbl.addCell(celdaMonedaPDF(modelo.getValueAt(i, 4), plain, bgFila));
-                prodTbl.addCell(celdaMonedaPDF(modelo.getValueAt(i, 5), plain, bgFila));
-                filaAlterna = !filaAlterna;
-            }
-            doc.add(prodTbl);
-
-            // ── TOTALES ───────────────────────────────────────────────────────
-            String monedaPDF = jComboBox2.getSelectedItem() != null ? jComboBox2.getSelectedItem().toString().toUpperCase() : "MXN";
-            String simboloPDF;
-            switch (monedaPDF) {
-                case "USD": simboloPDF = "USD $"; break;
-                case "EUR": simboloPDF = "€";     break;
-                default:    simboloPDF = "$";     break;
-            }
-            boolean mostrarDescuento = jCheckBoxDescuento != null && jCheckBoxDescuento.isSelected() && descuentoImporte > 0;
-            boolean mostrarISR = jCheckBoxISR != null && jCheckBoxISR.isSelected() && isrImporte > 0;
-            int filasTot = 3 + (mostrarDescuento ? 1 : 0) + (mostrarISR ? 1 : 0);
-            Table totTbl = new Table(UnitValue.createPercentArray(new float[]{6, 2.5f, 1.5f}))
-                    .useAllAvailableWidth().setMarginTop(2)
-                    .setKeepTogether(true);
-            totTbl.addCell(new Cell(filasTot, 1).setBorder(Border.NO_BORDER));  // espacio izq.
-
-            // Subtotal
-            totTbl.addCell(new Cell()
-                    .add(new Paragraph("SUB TOTAL:").setFont(bold).setFontSize(8))
-                    .setTextAlignment(TextAlignment.RIGHT).setBackgroundColor(azulClaro)
-                    .setBorder(new SolidBorder(azul, 1)).setPadding(3));
-            totTbl.addCell(new Cell()
-                    .add(new Paragraph(mostrarDescuento ? String.format(simboloPDF + " %,.2f", subtotalOriginal) : jLabel23.getText()).setFont(bold).setFontSize(8))
-                    .setTextAlignment(TextAlignment.RIGHT).setBackgroundColor(azulClaro)
-                    .setBorder(new SolidBorder(azul, 1)).setPadding(3));
-
-            // Descuento (si aplica)
-            if (mostrarDescuento) {
-                double pctDesc = CalculoOrdenService.parseNumero(jTextFieldDescuentoPct.getText());
-                totTbl.addCell(new Cell()
-                        .add(new Paragraph(String.format("DESCUENTO (%.0f%%):", pctDesc)).setFont(bold).setFontSize(8))
-                        .setTextAlignment(TextAlignment.RIGHT).setBackgroundColor(azulClaro)
-                        .setBorderLeft(new SolidBorder(azul, 1))
-                        .setBorderRight(new SolidBorder(azul, 1))
-                        .setBorderTop(Border.NO_BORDER)
-                        .setBorderBottom(new SolidBorder(azul, 1)).setPadding(3));
-                totTbl.addCell(new Cell()
-                        .add(new Paragraph(String.format(simboloPDF + " -%,.2f", descuentoImporte)).setFont(bold).setFontSize(8))
-                        .setTextAlignment(TextAlignment.RIGHT).setBackgroundColor(azulClaro)
-                        .setBorderLeft(Border.NO_BORDER)
-                        .setBorderRight(new SolidBorder(azul, 1))
-                        .setBorderTop(Border.NO_BORDER)
-                        .setBorderBottom(new SolidBorder(azul, 1)).setPadding(3));
-            }
-
-                    // ISR (si aplica)
-                    if (mostrarISR) {
-                    totTbl.addCell(new Cell()
-                        .add(new Paragraph("ISR:").setFont(bold).setFontSize(8))
-                        .setTextAlignment(TextAlignment.RIGHT).setBackgroundColor(azulClaro)
-                        .setBorderLeft(new SolidBorder(azul, 1))
-                        .setBorderRight(new SolidBorder(azul, 1))
-                        .setBorderTop(Border.NO_BORDER)
-                        .setBorderBottom(new SolidBorder(azul, 1)).setPadding(3));
-                    totTbl.addCell(new Cell()
-                        .add(new Paragraph(String.format(simboloPDF + " -%,.2f", isrImporte)).setFont(bold).setFontSize(8))
-                        .setTextAlignment(TextAlignment.RIGHT).setBackgroundColor(azulClaro)
-                        .setBorderLeft(Border.NO_BORDER)
-                        .setBorderRight(new SolidBorder(azul, 1))
-                        .setBorderTop(Border.NO_BORDER)
-                        .setBorderBottom(new SolidBorder(azul, 1)).setPadding(3));
-                    }
-
-            // IVA
-            totTbl.addCell(new Cell()
-                    .add(new Paragraph("IVA 16%:").setFont(bold).setFontSize(8))
-                    .setTextAlignment(TextAlignment.RIGHT).setBackgroundColor(azulClaro)
-                    .setBorderLeft(new SolidBorder(azul, 1))
-                    .setBorderRight(new SolidBorder(azul, 1))
-                    .setBorderTop(Border.NO_BORDER)
-                    .setBorderBottom(new SolidBorder(azul, 1)).setPadding(3));
-            totTbl.addCell(new Cell()
-                    .add(new Paragraph(jLabel24.getText()).setFont(bold).setFontSize(8))
-                    .setTextAlignment(TextAlignment.RIGHT).setBackgroundColor(azulClaro)
-                    .setBorderLeft(Border.NO_BORDER)
-                    .setBorderRight(new SolidBorder(azul, 1))
-                    .setBorderTop(Border.NO_BORDER)
-                    .setBorderBottom(new SolidBorder(azul, 1)).setPadding(3));
-
-            // Total
-            totTbl.addCell(new Cell()
-                    .add(new Paragraph("TOTAL:").setFont(bold).setFontSize(9)
-                            .setFontColor(ColorConstants.WHITE))
-                    .setTextAlignment(TextAlignment.RIGHT).setBackgroundColor(azul)
-                    .setBorder(new SolidBorder(azul, 1)).setPadding(3));
-            totTbl.addCell(new Cell()
-                    .add(new Paragraph(jLabel25.getText()).setFont(bold).setFontSize(9)
-                            .setFontColor(ColorConstants.WHITE))
-                    .setTextAlignment(TextAlignment.RIGHT).setBackgroundColor(azul)
-                    .setBorder(new SolidBorder(azul, 1)).setPadding(3));
-            doc.add(totTbl);
-
-            // Línea separadora azul (debajo de totales)
-            doc.add(new Paragraph("").setBorderBottom(new SolidBorder(separadorColor, 2)).setMarginBottom(3));
-
-            // ── OBSERVACIONES ──────────────────────────────────────────────────
-            String textoObservaciones = jTextAreaObservaciones.getText().trim();
-            if (!textoObservaciones.isEmpty()) {
-                doc.add(new Paragraph("OBSERVACIONES:").setFont(bold).setFontSize(8).setFontColor(azul).setMarginBottom(2));
-                doc.add(new Paragraph(textoObservaciones).setFont(plain).setFontSize(8).setMarginBottom(4));
-                doc.add(new Paragraph("").setBorderBottom(new SolidBorder(separadorColor, 2)).setMarginBottom(3));
-            }
-
-            // ── INFORMACIÓN DE FACTURA ────────────────────────────────────────
-            doc.add(new Paragraph("La generación de la factura debe incluir la siguiente información:")
-                    .setFont(bold).setFontSize(8).setFontColor(azul).setMarginBottom(2));
-            Table factTbl = new Table(UnitValue.createPercentArray(new float[]{2, 4}))
-                    .useAllAvailableWidth().setMarginBottom(4);
-            factTbl.addCell(new Cell()
-                    .add(new Paragraph("USO CFDI:").setFont(bold).setFontSize(8).setFontColor(azul))
-                    .setBorder(Border.NO_BORDER).setPadding(2));
-            factTbl.addCell(new Cell()
-                    .add(new Paragraph(cfdi != null ? cfdi.toString() : "").setFont(plain).setFontSize(8))
-                    .setBorder(Border.NO_BORDER).setPadding(2));
-            factTbl.addCell(new Cell()
-                    .add(new Paragraph("FORMA DE PAGO:").setFont(bold).setFontSize(8).setFontColor(azul))
-                    .setBorder(Border.NO_BORDER).setPadding(2));
-            factTbl.addCell(new Cell()
-                    .add(new Paragraph(jComboBox7.getSelectedItem() != null ? jComboBox7.getSelectedItem().toString() : "").setFont(plain).setFontSize(8))
-                    .setBorder(Border.NO_BORDER).setPadding(2));
-            factTbl.addCell(new Cell()
-                    .add(new Paragraph("MÉTODO DE PAGO:").setFont(bold).setFontSize(8).setFontColor(azul))
-                    .setBorder(Border.NO_BORDER).setPadding(2));
-            factTbl.addCell(new Cell()
-                    .add(new Paragraph(jComboBox8.getSelectedItem() != null ? jComboBox8.getSelectedItem().toString() : "").setFont(plain).setFontSize(8))
-                    .setBorder(Border.NO_BORDER).setPadding(2));
-            factTbl.addCell(new Cell()
-                    .add(new Paragraph("TIPO DE MONEDA:").setFont(bold).setFontSize(8).setFontColor(azul))
-                    .setBorder(Border.NO_BORDER).setPadding(2));
-            String monedaSeleccionada = jComboBox2.getSelectedItem() != null ? jComboBox2.getSelectedItem().toString() : "";
-            String descMoneda = monedaDescMap.getOrDefault(monedaSeleccionada, "");
-            String monedaTexto = descMoneda.isEmpty() ? monedaSeleccionada : monedaSeleccionada + " - " + descMoneda;
-            String leyendaMoneda = monedaLeyendaMap.getOrDefault(monedaSeleccionada, "");
-            Cell celdaMonedaVal = new Cell()
-                    .setBorder(Border.NO_BORDER).setPadding(2);
-            celdaMonedaVal.add(new Paragraph(monedaTexto).setFont(plain).setFontSize(8));
-            if (!leyendaMoneda.isEmpty()) {
-                celdaMonedaVal.add(new Paragraph(leyendaMoneda).setFont(plain).setFontSize(7)
-                        .setFontColor(new DeviceRgb(80, 80, 80)));
-            }
-            factTbl.addCell(celdaMonedaVal);
-            doc.add(factTbl);
-
-            // ── AVISO DE FACTURACIÓN ──────────────────────────────────────────
-            doc.add(new Paragraph("Cualquier duda sobre la facturación comunicarse al departamento de contabilidad o al correo contabilidad@rstelecom.com.mx")
-                    .setFont(plain).setFontSize(8).setMarginTop(2).setMarginBottom(1));
-            doc.add(new Paragraph("El pago de facturas se realizará los días jueves y viernes, siempre y cuando sean enviadas antes de las 12:00 hrs viéndose reflejado el pago en 24 hrs después. En caso de que se envíen después del horario estipulado, el pago de facturas se realizará hasta la siguiente semana.")
-                    .setFont(plain).setFontSize(8).setMarginBottom(2));
-
-            // Línea separadora azul (debajo de leyenda)
-            doc.add(new Paragraph("").setBorderBottom(new SolidBorder(separadorColor, 2)).setMarginBottom(3));
-
-            // Leyenda de moneda
-            doc.add(new Paragraph("Orden de compra realizada en " + monedaTexto)
-                    .setFont(plain).setFontSize(8).setMarginBottom(6)
-                    .setTextAlignment(TextAlignment.CENTER));
-
-                // ── FIRMAS ─────────────────────────────────────────────────────
-                // Las firmas siguen a los totales; si la tabla ocupó otra página,
-                // permanecen en esa misma página sin superponerse al contenido.
-            float pageWidth  = PageSize.LETTER.getWidth();
-            float marginLR   = 36f;
-            float tblWidth   = pageWidth - marginLR * 2;
-            String elaboro   = jComboBox4.getSelectedItem() != null ? jComboBox4.getSelectedItem().toString() : "";
-            String autorizo  = jComboBox5.getSelectedItem() != null ? jComboBox5.getSelectedItem().toString() : "";
-            Table firmasTbl = new Table(UnitValue.createPercentArray(new float[]{1, 1}))
-                    .useAllAvailableWidth()
-                    .setWidth(tblWidth)
-                    .setKeepTogether(true)
-                    .setMarginTop(57);
-            for (String[] par : new String[][]{{"ELABORÓ", elaboro}, {"AUTORIZÓ", autorizo}}) {
-                firmasTbl.addCell(new Cell()
-                        .add(new Paragraph("___________________________")
-                                .setFont(bold).setFontSize(9)
-                                .setTextAlignment(TextAlignment.CENTER))
-                        .add(new Paragraph(par[0])
-                                .setFont(bold).setFontSize(9)
-                                .setTextAlignment(TextAlignment.CENTER))
-                        .add(new Paragraph(par[1])
-                                .setFont(plain).setFontSize(8)
-                                .setTextAlignment(TextAlignment.CENTER))
-                        .setBorder(Border.NO_BORDER));
-            }
-            doc.add(firmasTbl);
-
-            // La orden usa una primera página de alto dinámico; los términos
-            // comienzan siempre en una hoja carta independiente.
-            pdfDoc.setDefaultPageSize(PageSize.LETTER);
-            doc.add(new AreaBreak(AreaBreakType.NEXT_PAGE));
-            doc.add(seccionTitulo("TÉRMINOS Y CONDICIONES", bold, azul));
-            String contenidoTerminos;
-            try {
-                byte[] bytesT = java.nio.file.Files.readAllBytes(AppConfig.terminosFile().toPath());
-                contenidoTerminos = new String(bytesT, java.nio.charset.StandardCharsets.UTF_8);
-            } catch (Exception exT) {
-                contenidoTerminos = "(No se pudo cargar el archivo de términos y condiciones)";
-            }
-            doc.add(new Paragraph(contenidoTerminos)
-                    .setFont(plain).setFontSize(8)
-                    .setMarginTop(6)
-                    .setTextAlignment(TextAlignment.JUSTIFIED));
-
-            doc.close();
-
-            ultimoPdfGenerado = archivoPDF;
-            actualizarEstadoBotonFirma();
-            JOptionPane.showMessageDialog(this,
-                    "PDF generado exitosamente.\n"
-                    + "El archivo está listo para imprimir.",
-                    "Listo", JOptionPane.INFORMATION_MESSAGE);
-            return true;
-
-        } catch (Exception ex) {
-            logger.log(java.util.logging.Level.SEVERE, "Error generando PDF", ex);
-            JOptionPane.showMessageDialog(this, "Error al generar el PDF:\n" + ex.getMessage(),
-                    "Error", JOptionPane.ERROR_MESSAGE);
-            return false;
-        }
-    }
-
-    @SuppressWarnings("unused")
     private boolean generarPDFYFirmar(String rolForzado) {
         DatosFirma datosFirma = seleccionarDatosFirma(rolForzado);
         if (datosFirma == null) {
@@ -4218,11 +3693,11 @@ public class ORDENCOMPRA extends javax.swing.JFrame {
             return false;
         }
         try {
-            ultimoPdfGenerado = firmarArchivoPdf(ultimoPdfGenerado,
+            ultimoPdfGenerado = PDFORDENCOMPRA.firmar(ultimoPdfGenerado,
                     datosFirma.clavePrivada, datosFirma.cadena,
                     datosFirma.rol, datosFirma.alias);
             actualizarEstadoBotonFirma();
-            abrirPdf(ultimoPdfGenerado);
+            VisorPDF.mostrar(this, ultimoPdfGenerado);
             JOptionPane.showMessageDialog(this,
                     "PDF firmado digitalmente como " + datosFirma.rol + ".\n"
                     + "Se creó el archivo:\n" + ultimoPdfGenerado.getName(),
@@ -4251,7 +3726,8 @@ public class ORDENCOMPRA extends javax.swing.JFrame {
             rolFirma = rol.toString();
         }
         if ("AUTORIZÓ".equals(rolFirma)
-                && (ultimoPdfGenerado == null || !pdfTieneFirma("Firma_ELABORO"))) {
+                && (ultimoPdfGenerado == null
+                || !PDFORDENCOMPRA.tieneFirma(ultimoPdfGenerado, "Firma_ELABORO"))) {
             JOptionPane.showMessageDialog(this,
                     "Primero debes firmar el PDF como ELABORÓ.",
                     "Orden de firmas", JOptionPane.WARNING_MESSAGE);
@@ -4336,7 +3812,8 @@ public class ORDENCOMPRA extends javax.swing.JFrame {
             }
             rolFirma = rol.toString();
         }
-        if ("AUTORIZÓ".equals(rolFirma) && !pdfTieneFirma("Firma_ELABORO")) {
+        if ("AUTORIZÓ".equals(rolFirma)
+                && !PDFORDENCOMPRA.tieneFirma(ultimoPdfGenerado, "Firma_ELABORO")) {
             JOptionPane.showMessageDialog(this,
                     "Primero debes firmar el PDF como ELABORÓ.",
                     "Orden de firmas", JOptionPane.WARNING_MESSAGE);
@@ -4380,9 +3857,10 @@ public class ORDENCOMPRA extends javax.swing.JFrame {
                         "El certificado seleccionado no tiene una clave privada accesible.");
             }
             java.security.cert.Certificate[] cadena = almacen.getCertificateChain(alias);
-            ultimoPdfGenerado = firmarArchivoPdf(ultimoPdfGenerado, privada, cadena, rolFirma, alias);
+            ultimoPdfGenerado = PDFORDENCOMPRA.firmar(
+                    ultimoPdfGenerado, privada, cadena, rolFirma, alias);
             actualizarEstadoBotonFirma();
-            abrirPdf(ultimoPdfGenerado);
+            VisorPDF.mostrar(this, ultimoPdfGenerado);
             JOptionPane.showMessageDialog(this,
                     "PDF firmado digitalmente como " + rolFirma + ".\n"
                             + "Se creó un nuevo archivo firmado:\n" + ultimoPdfGenerado.getName(),
@@ -4395,120 +3873,6 @@ public class ORDENCOMPRA extends javax.swing.JFrame {
                     "Error de firma", JOptionPane.ERROR_MESSAGE);
             return false;
         }
-    }
-
-    private void abrirPdf(File archivo) throws IOException {
-        if (!java.awt.Desktop.isDesktopSupported()) {
-            throw new IOException("El sistema no permite abrir archivos PDF automáticamente.");
-        }
-        java.awt.Desktop.getDesktop().open(archivo);
-    }
-
-    private File firmarArchivoPdf(File archivo, PrivateKey privada,
-            java.security.cert.Certificate[] cadena, String rol, String alias) throws Exception {
-        if (Security.getProvider("BC") == null) {
-            Security.addProvider(new BouncyCastleProvider());
-        }
-        File temporal = File.createTempFile("orden-firmada-", ".pdf", archivo.getParentFile());
-        File firmado = new File(archivo.getParentFile(),
-                quitarExtension(archivo.getName()) + "_firmado_"
-                + new java.text.SimpleDateFormat("yyyyMMdd_HHmmss").format(new java.util.Date()) + ".pdf");
-        PdfSigner firmante = null;
-        try {
-            firmante = new PdfSigner(new PdfReader(archivo),
-                    new PdfWriter(temporal), new com.itextpdf.kernel.pdf.StampingProperties());
-            int pagina;
-            try (PdfDocument documento = new PdfDocument(new PdfReader(archivo))) {
-                pagina = documento.getNumberOfPages();
-            }
-            float y = "AUTORIZÓ".equals(rol) ? 36 : 96;
-            firmante.setFieldName("Firma_" + ("ELABORÓ".equals(rol) ? "ELABORO" : "AUTORIZO"));
-            firmante.getSignatureAppearance()
-                    .setReason("Firma digital de orden de compra")
-                    .setLocation("Sistema OCXRST")
-                    .setPageNumber(pagina)
-                    .setPageRect(new Rectangle(36, y, 240, 48))
-                    .setLayer2Text(rol + "\nFirmado digitalmente\nCertificado: " + alias);
-            IExternalDigest digest = new BouncyCastleDigest();
-            IExternalSignature firma = new PrivateKeySignature(privada,
-                    DigestAlgorithms.SHA256, "BC");
-            firmante.signDetached(digest, firma, cadena, null, null, null, 0,
-                    PdfSigner.CryptoStandard.CADES);
-            firmante.getDocument().close();
-            firmante = null;
-            Files.move(temporal.toPath(), firmado.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING);
-            return firmado;
-        } finally {
-            if (firmante != null) {
-                firmante.getDocument().close();
-            }
-            if (temporal.isFile()) {
-                Files.deleteIfExists(temporal.toPath());
-            }
-        }
-    }
-
-    private String quitarExtension(String nombre) {
-        int punto = nombre.lastIndexOf('.');
-        return punto > 0 ? nombre.substring(0, punto) : nombre;
-    }
-
-    private boolean pdfTieneFirma(String campo) {
-        try (PdfDocument documento = new PdfDocument(new PdfReader(ultimoPdfGenerado))) {
-            PdfAcroForm formulario = PdfAcroForm.getAcroForm(documento, false);
-            return formulario != null && formulario.getFormFields().containsKey(campo);
-        } catch (Exception ex) {
-            logger.log(java.util.logging.Level.FINE,
-                    "No se pudo consultar el estado de firmas del PDF.", ex);
-            return false;
-        }
-    }
-
-    /** Fila de 2 pares etiqueta-valor para tablas de información */
-    private void addFilaPDF(Table tbl, PdfFont bold, PdfFont plain, DeviceRgb azul,
-                            String lbl1, String val1, String lbl2, String val2) {
-        tbl.addCell(new Cell()
-                .add(new Paragraph(lbl1).setFont(bold).setFontSize(8).setFontColor(azul))
-                .setBorder(Border.NO_BORDER).setPadding(2));
-        tbl.addCell(new Cell()
-                .add(new Paragraph(val1 != null ? val1 : "").setFont(plain).setFontSize(8))
-                .setBorder(Border.NO_BORDER).setPadding(2)
-                .setVerticalAlignment(VerticalAlignment.TOP));
-        tbl.addCell(new Cell()
-                .add(new Paragraph(lbl2).setFont(bold).setFontSize(8).setFontColor(azul))
-                .setBorder(Border.NO_BORDER).setPadding(2));
-        tbl.addCell(new Cell()
-                .add(new Paragraph(val2 != null ? val2 : "").setFont(plain).setFontSize(8))
-                .setBorder(Border.NO_BORDER).setPadding(2)
-                .setVerticalAlignment(VerticalAlignment.TOP));
-    }
-
-    /** Celda de encabezado de sección (fondo azul, texto blanco) */
-    private Table seccionTitulo(String titulo, PdfFont bold, DeviceRgb azul) {
-        Table t = new Table(UnitValue.createPercentArray(new float[]{1})).useAllAvailableWidth();
-        t.addCell(new Cell()
-                .add(new Paragraph(titulo).setFont(bold).setFontSize(8)
-                        .setFontColor(ColorConstants.WHITE))
-                .setBackgroundColor(azul).setPadding(3).setBorder(Border.NO_BORDER));
-        return t;
-    }
-
-    private Cell celdaTablaPDF(Object val, PdfFont font, TextAlignment align, DeviceRgb bg) {
-        String txt = val == null ? "" : val.toString();
-        return new Cell()
-                .add(new Paragraph(txt).setFont(font).setFontSize(8))
-                .setTextAlignment(align).setBackgroundColor(bg).setPadding(2);
-    }
-
-    private Cell celdaMonedaPDF(Object val, PdfFont font, DeviceRgb bg) {
-        double num = val instanceof Number n ? n.doubleValue() : 0;
-        return celdaTablaPDF(String.format("$%,.2f", num), font, TextAlignment.RIGHT, bg);
-    }
-
-    private String stripHtmlPDF(String html) {
-        if (html == null) return "";
-        return html.replaceAll("<[^>]*>", "").trim();
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -5194,38 +4558,6 @@ public class ORDENCOMPRA extends javax.swing.JFrame {
         return null;
     }
 
-    private float calcularAltoPrimeraPagina() {
-        DefaultTableModel modelo = (DefaultTableModel) jTable1.getModel();
-        int filas = 0;
-        int lineasDescripcion = 0;
-        for (int i = 0; i < modelo.getRowCount(); i++) {
-            Object codigo = modelo.getValueAt(i, 0);
-            if (codigo == null || codigo.toString().trim().isEmpty()) {
-                continue;
-            }
-            filas++;
-            String descripcion = String.valueOf(modelo.getValueAt(i, 1));
-            // Las descripciones se ajustan a la columna del PDF.
-            lineasDescripcion += Math.max(1, (descripcion.length() + 39) / 40);
-        }
-
-        int lineasObservaciones = jTextAreaObservaciones == null
-                ? 0
-                : Math.max(0, (jTextAreaObservaciones.getText().trim().length() + 95) / 96);
-
-        // Reserva el contenido fijo, las filas de productos y el bloque de firmas.
-        float altoEstimado = 750f
-                + (filas * 11f)
-                + (lineasDescripcion * 8f)
-            + (lineasObservaciones * 9f)
-            + 45f;
-        return Math.max(PageSize.LETTER.getHeight(), altoEstimado);
-    }
-
-    private String formatearFecha(java.util.Date fecha) {
-        return fecha == null ? "" : new SimpleDateFormat("d MMM yyyy", Locale.forLanguageTag("es-MX")).format(fecha);
-    }
-
     // =====================================================================
     // Busqueda, edicion y navegacion de ordenes
     // =====================================================================
@@ -5727,6 +5059,7 @@ public class ORDENCOMPRA extends javax.swing.JFrame {
         estadoEdicionOriginal = capturarEstadoFormulario();
         setModoSoloLectura(false);
         actualizarBotonesEdicion(true, true);
+        jButtonEditar.setVisible(true);
     }
 
     /** Maneja el clic del botón único: en modo lectura activa la edición, en modo edición guarda los cambios. */

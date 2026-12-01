@@ -8,6 +8,7 @@ import com.itextpdf.kernel.font.PdfFont;
 import com.itextpdf.kernel.font.PdfFontFactory;
 import com.itextpdf.kernel.geom.PageSize;
 import com.itextpdf.kernel.pdf.PdfDocument;
+import com.itextpdf.kernel.pdf.PdfReader;
 import com.itextpdf.kernel.pdf.PdfWriter;
 import com.itextpdf.layout.Document;
 import com.itextpdf.layout.borders.Border;
@@ -22,15 +23,30 @@ import com.itextpdf.layout.properties.TextAlignment;
 import com.itextpdf.layout.properties.UnitValue;
 import com.itextpdf.layout.properties.VerticalAlignment;
 import com.mycompany.ocxrst.config.AppConfig;
+import java.awt.Desktop;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.security.PrivateKey;
+import java.security.Security;
+import java.security.cert.Certificate;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+import com.itextpdf.kernel.geom.Rectangle;
+import com.itextpdf.signatures.BouncyCastleDigest;
+import com.itextpdf.signatures.DigestAlgorithms;
+import com.itextpdf.signatures.IExternalDigest;
+import com.itextpdf.signatures.IExternalSignature;
+import com.itextpdf.signatures.PdfSigner;
+import com.itextpdf.signatures.PrivateKeySignature;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
 
 /**
  * Construye el PDF de una orden de compra sin depender de componentes Swing.
@@ -40,6 +56,8 @@ import java.util.Map;
  */
 public final class PDFORDENCOMPRA {
 
+    private static final Logger LOGGER =
+            Logger.getLogger(PDFORDENCOMPRA.class.getName());
     private static final DeviceRgb AZUL = new DeviceRgb(0, 95, 131);
     private static final DeviceRgb SEPARADOR = new DeviceRgb(42, 210, 201);
     private static final DeviceRgb AZUL_CLARO = new DeviceRgb(204, 229, 239);
@@ -144,6 +162,75 @@ public final class PDFORDENCOMPRA {
             doc.close();
         }
         return destino;
+    }
+
+    public static void abrir(File archivo) throws IOException {
+        if (!Desktop.isDesktopSupported()) {
+            throw new IOException("El sistema no permite abrir archivos PDF automáticamente.");
+        }
+        Desktop.getDesktop().open(archivo);
+    }
+
+    public static File firmar(File archivo, PrivateKey privada,
+            Certificate[] cadena, String rol, String alias) throws Exception {
+        if (Security.getProvider("BC") == null) {
+            Security.addProvider(new BouncyCastleProvider());
+        }
+
+        File temporal = File.createTempFile("orden-firmada-", ".pdf", archivo.getParentFile());
+        File firmado = new File(archivo.getParentFile(),
+                quitarExtension(archivo.getName()) + "_firmado_"
+                + new SimpleDateFormat("yyyyMMdd_HHmmss").format(new Date()) + ".pdf");
+        PdfSigner firmante = null;
+        try {
+            firmante = new PdfSigner(new PdfReader(archivo),
+                    new PdfWriter(temporal), new com.itextpdf.kernel.pdf.StampingProperties());
+            int pagina;
+            try (PdfDocument documento = new PdfDocument(new PdfReader(archivo))) {
+                pagina = documento.getNumberOfPages();
+            }
+            float y = "AUTORIZÓ".equals(rol) ? 36 : 96;
+            firmante.setFieldName("Firma_" + ("ELABORÓ".equals(rol) ? "ELABORO" : "AUTORIZO"));
+            firmante.getSignatureAppearance()
+                    .setReason("Firma digital de orden de compra")
+                    .setLocation("Sistema OCXRST")
+                    .setPageNumber(pagina)
+                    .setPageRect(new Rectangle(36, y, 240, 48))
+                    .setLayer2Text(rol + "\nFirmado digitalmente\nCertificado: " + alias);
+            IExternalDigest digest = new BouncyCastleDigest();
+            IExternalSignature firma = new PrivateKeySignature(
+                    privada, DigestAlgorithms.SHA256, "BC");
+            firmante.signDetached(digest, firma, cadena, null, null, null, 0,
+                    PdfSigner.CryptoStandard.CADES);
+            firmante.getDocument().close();
+            firmante = null;
+            Files.move(temporal.toPath(), firmado.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING);
+            return firmado;
+        } finally {
+            if (firmante != null) {
+                firmante.getDocument().close();
+            }
+            if (temporal.isFile()) {
+                Files.deleteIfExists(temporal.toPath());
+            }
+        }
+    }
+
+    public static boolean tieneFirma(File archivo, String campo) {
+        try (PdfDocument documento = new PdfDocument(new PdfReader(archivo))) {
+            com.itextpdf.forms.PdfAcroForm formulario =
+                    com.itextpdf.forms.PdfAcroForm.getAcroForm(documento, false);
+            return formulario != null && formulario.getFormFields().containsKey(campo);
+        } catch (Exception ex) {
+            LOGGER.log(Level.FINE, "No se pudo consultar el estado de firmas del PDF.", ex);
+            return false;
+        }
+    }
+
+    private static String quitarExtension(String nombre) {
+        int punto = nombre.lastIndexOf('.');
+        return punto > 0 ? nombre.substring(0, punto) : nombre;
     }
 
     private static void agregarEncabezado(Document doc, DatosOrden d, PdfFont bold, PdfFont plain)

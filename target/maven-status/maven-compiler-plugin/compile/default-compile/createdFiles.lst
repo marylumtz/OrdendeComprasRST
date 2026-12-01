@@ -1,5 +1,6 @@
 com\mycompany\ocxrst\reporting\PDFORDENCOMPRA.class
 com\mycompany\ocxrst\ui\MESATRABAJO$BadgeRenderer.class
+com\mycompany\ocxrst\service\CatalogoExcelService.class
 com\mycompany\ocxrst\ui\PROVEEDORES$TarjetaResumen.class
 com\mycompany\ocxrst\ui\ALTAPRODUCTO.class
 com\mycompany\ocxrst\ui\PROVEEDORES$17.class
@@ -26,6 +27,7 @@ com\mycompany\ocxrst\ui\ORDENCOMPRA$19.class
 com\mycompany\ocxrst\ui\ORDENCOMPRA$7.class
 com\mycompany\ocxrst\ui\PROVEEDORES$21.class
 com\mycompany\ocxrst\ui\PRINCIPAL$FilaExcel.class
+com\mycompany\ocxrst\ui\VisorPDF.class
 com\mycompany\ocxrst\model\Usuario.class
 com\mycompany\ocxrst\reporting\PDFALTAProveedor$DatosProveedor.class
 com\mycompany\ocxrst\ui\INVENTARIOS$6.class
@@ -40,7 +42,6 @@ com\mycompany\ocxrst\ui\ORDENCOMPRA$1.class
 com\mycompany\ocxrst\ui\ORDENCOMPRA$16.class
 com\mycompany\ocxrst\ui\ORDENCOMPRA$4.class
 com\mycompany\ocxrst\ui\USUARIOS$3.class
-com\mycompany\ocxrst\ui\INVENTARIOS$9.class
 com\mycompany\ocxrst\validation\UsuarioValidator.class
 com\mycompany\ocxrst\ui\PROVEEDORES$25.class
 com\mycompany\ocxrst\ui\ENTRADAINVENTARIO$2.class
@@ -64,6 +65,7 @@ com\mycompany\ocxrst\ui\ORDENCOMPRA$5.class
 com\mycompany\ocxrst\ui\USUARIOS$2.class
 com\mycompany\ocxrst\repository\InventarioRepository.class
 com\mycompany\ocxrst\ui\NUEVATAREA$IconoTarea.class
+com\mycompany\ocxrst\util\EstiloAplicacion$User32Native.class
 com\mycompany\ocxrst\ui\PROVEEDORES$5.class
 com\mycompany\ocxrst\reporting\PDFORDENCOMPRA$Producto.class
 com\mycompany\ocxrst\ui\PROVEEDORES$26.class
@@ -101,6 +103,7 @@ com\mycompany\ocxrst\ui\USUARIOS$VectorIcon.class
 com\mycompany\ocxrst\ui\ADJUNTOS.class
 com\mycompany\ocxrst\ui\PROVEEDORES$16.class
 com\mycompany\ocxrst\ui\ORDENCOMPRA$24.class
+com\mycompany\ocxrst\util\EstiloAplicacion$DwmApi.class
 com\mycompany\ocxrst\ui\ENTRADAINVENTARIO$1.class
 com\mycompany\ocxrst\ui\INVENTARIOS$DibujoIcono.class
 com\mycompany\ocxrst\ui\PROVEEDORES$RoundedPanel.class
@@ -108,20 +111,24 @@ com\mycompany\ocxrst\service\CalculoOrdenService.class
 com\mycompany\ocxrst\ui\PROVEEDORES$VectorIcon.class
 com\mycompany\ocxrst\ui\PROVEEDORES$7.class
 com\mycompany\ocxrst\ui\PROVEEDORES$13.class
+com\mycompany\ocxrst\ui\INICIARSESION$1.class
 com\mycompany\ocxrst\validation\InventarioValidator.class
 com\mycompany\ocxrst\ui\ENTRADAINVENTARIO$ActividadEntradaException.class
 com\mycompany\ocxrst\ui\ORDENCOMPRA$21.class
 com\mycompany\ocxrst\service\TerminosService.class
 com\mycompany\ocxrst\ui\INVENTARIOS$BordeRedondeado.class
 com\mycompany\ocxrst\ui\USUARIOS$TarjetaPanel.class
+com\mycompany\ocxrst\repository\PostgreSQLUsuarioRepository.class
 com\mycompany\ocxrst\ui\NUEVATAREA$1.class
 com\mycompany\ocxrst\ui\ORDENCOMPRA$28.class
 com\mycompany\ocxrst\ui\ENTRADAINVENTARIO.class
 com\mycompany\ocxrst\ui\INVENTARIOS$2.class
 com\mycompany\ocxrst\ui\ORDENCOMPRA$18.class
 com\mycompany\ocxrst\ui\PROVEEDORES$9.class
+com\mycompany\ocxrst\config\PostgreSQLConfig.class
 com\mycompany\ocxrst\ui\ORDENCOMPRA$2.class
 com\mycompany\ocxrst\ui\PROVEEDORES$22.class
+com\mycompany\ocxrst\ui\INVENTARIOS$CompraProducto.class
 com\mycompany\ocxrst\ui\ORDENCOMPRA$3.class
 com\mycompany\ocxrst\ui\PROVEEDORES$12.class
 com\mycompany\ocxrst\ui\ORDENCOMPRA$12.class
@@ -132,6 +139,7 @@ com\mycompany\ocxrst\ui\ORDENCOMPRA$22.class
 com\mycompany\ocxrst\service\CalculoOrdenService$Item.class
 com\mycompany\ocxrst\ui\PRINCIPAL$3.class
 com\mycompany\ocxrst\ui\ENTRADAINVENTARIO$TipoMovimiento.class
+com\mycompany\ocxrst\ui\INICIARSESION$2.class
 com\mycompany\ocxrst\repository\ProveedorRepository.class
 com\mycompany\ocxrst\ui\INVENTARIOS.class
 com\mycompany\ocxrst\ui\ORDENCOMPRA$29.class
@@ -149,6 +157,7 @@ com\mycompany\ocxrst\repository\UsuarioRepository.class
 com\mycompany\ocxrst\validation\OrdenCompraValidator.class
 com\mycompany\ocxrst\ui\INICIARSESION.class
 com\mycompany\ocxrst\ui\INVENTARIOS$1.class
+com\mycompany\ocxrst\ui\INICIARSESION$3.class
 com\mycompany\ocxrst\ui\PROVEEDORES$2.class
 com\mycompany\ocxrst\ui\ENTRADAINVENTARIO$Producto.class
 com\mycompany\ocxrst\ui\PROVEEDORES$18.class

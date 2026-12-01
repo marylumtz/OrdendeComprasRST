@@ -1,7 +1,9 @@
 package com.mycompany.ocxrst.service;
 
 import com.mycompany.ocxrst.config.AppConfig;
+import com.mycompany.ocxrst.config.PostgreSQLConfig;
 import com.mycompany.ocxrst.model.Usuario;
+import com.mycompany.ocxrst.repository.PostgreSQLUsuarioRepository;
 import com.mycompany.ocxrst.repository.UsuarioRepository;
 import java.io.File;
 import java.io.FileInputStream;
@@ -14,6 +16,8 @@ import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 public final class AutenticacionService {
 
     private final UsuarioRepository usuarioRepository;
+    private final PostgreSQLUsuarioRepository postgreSQLUsuarioRepository
+            = new PostgreSQLUsuarioRepository();
 
     public AutenticacionService() {
         this(new UsuarioRepository());
@@ -24,6 +28,21 @@ public final class AutenticacionService {
     }
 
     public Optional<Usuario> autenticar(String usuario, String contrasena) {
+        if (PostgreSQLConfig.estaConfigurado()) {
+            try {
+                Optional<Usuario> usuarioPostgreSQL
+                        = postgreSQLUsuarioRepository.autenticar(usuario, contrasena);
+                if (usuarioPostgreSQL.isPresent()) {
+                    return usuarioPostgreSQL;
+                }
+            } catch (IllegalStateException ex) {
+                java.util.logging.Logger.getLogger(AutenticacionService.class.getName())
+                        .log(java.util.logging.Level.WARNING,
+                                "No se pudo usar PostgreSQL; se conservará la autenticación con Excel.",
+                                ex);
+            }
+        }
+
         File archivo = AppConfig.resolveBaseFile("USUARIOS.xlsx");
         if (!archivo.exists()) {
             return Optional.empty();
@@ -58,6 +77,21 @@ public final class AutenticacionService {
     }
 
     public Optional<Usuario> buscarPorUsuario(String usuario) {
+        if (PostgreSQLConfig.estaConfigurado()) {
+            try {
+                Optional<Usuario> usuarioPostgreSQL
+                        = postgreSQLUsuarioRepository.buscarPorUsuario(usuario);
+                if (usuarioPostgreSQL.isPresent()) {
+                    return usuarioPostgreSQL;
+                }
+            } catch (IllegalStateException ex) {
+                java.util.logging.Logger.getLogger(AutenticacionService.class.getName())
+                        .log(java.util.logging.Level.WARNING,
+                                "No se pudo consultar PostgreSQL; se consultará Excel.",
+                                ex);
+            }
+        }
+
         File archivo = AppConfig.resolveBaseFile("USUARIOS.xlsx");
         if (!archivo.exists()) {
             return Optional.empty();

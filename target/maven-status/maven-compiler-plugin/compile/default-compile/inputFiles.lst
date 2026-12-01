@@ -1,4 +1,5 @@
 C:\OCXRST\OrdendeComprasRST\src\main\java\com\mycompany\ocxrst\config\AppConfig.java
+C:\OCXRST\OrdendeComprasRST\src\main\java\com\mycompany\ocxrst\config\PostgreSQLConfig.java
 C:\OCXRST\OrdendeComprasRST\src\main\java\com\mycompany\ocxrst\model\Tarea.java
 C:\OCXRST\OrdendeComprasRST\src\main\java\com\mycompany\ocxrst\model\Usuario.java
 C:\OCXRST\OrdendeComprasRST\src\main\java\com\mycompany\ocxrst\reporting\PDFALTAProveedor.java
@@ -6,12 +7,14 @@ C:\OCXRST\OrdendeComprasRST\src\main\java\com\mycompany\ocxrst\reporting\PDFORDE
 C:\OCXRST\OrdendeComprasRST\src\main\java\com\mycompany\ocxrst\repository\ActividadRepository.java
 C:\OCXRST\OrdendeComprasRST\src\main\java\com\mycompany\ocxrst\repository\InventarioRepository.java
 C:\OCXRST\OrdendeComprasRST\src\main\java\com\mycompany\ocxrst\repository\OrdenCompraRepository.java
+C:\OCXRST\OrdendeComprasRST\src\main\java\com\mycompany\ocxrst\repository\PostgreSQLUsuarioRepository.java
 C:\OCXRST\OrdendeComprasRST\src\main\java\com\mycompany\ocxrst\repository\ProductoProveedorRepository.java
 C:\OCXRST\OrdendeComprasRST\src\main\java\com\mycompany\ocxrst\repository\ProveedorRepository.java
 C:\OCXRST\OrdendeComprasRST\src\main\java\com\mycompany\ocxrst\repository\TareaRepository.java
 C:\OCXRST\OrdendeComprasRST\src\main\java\com\mycompany\ocxrst\repository\UsuarioRepository.java
 C:\OCXRST\OrdendeComprasRST\src\main\java\com\mycompany\ocxrst\service\AutenticacionService.java
 C:\OCXRST\OrdendeComprasRST\src\main\java\com\mycompany\ocxrst\service\CalculoOrdenService.java
+C:\OCXRST\OrdendeComprasRST\src\main\java\com\mycompany\ocxrst\service\CatalogoExcelService.java
 C:\OCXRST\OrdendeComprasRST\src\main\java\com\mycompany\ocxrst\service\InventarioService.java
 C:\OCXRST\OrdendeComprasRST\src\main\java\com\mycompany\ocxrst\service\ProveedorService.java
 C:\OCXRST\OrdendeComprasRST\src\main\java\com\mycompany\ocxrst\service\SesionActual.java
@@ -31,6 +34,7 @@ C:\OCXRST\OrdendeComprasRST\src\main\java\com\mycompany\ocxrst\ui\SALIDAINVENTAR
 C:\OCXRST\OrdendeComprasRST\src\main\java\com\mycompany\ocxrst\ui\SOLICITUDAYUDA.java
 C:\OCXRST\OrdendeComprasRST\src\main\java\com\mycompany\ocxrst\ui\TERMINOS.java
 C:\OCXRST\OrdendeComprasRST\src\main\java\com\mycompany\ocxrst\ui\USUARIOS.java
+C:\OCXRST\OrdendeComprasRST\src\main\java\com\mycompany\ocxrst\ui\VisorPDF.java
 C:\OCXRST\OrdendeComprasRST\src\main\java\com\mycompany\ocxrst\util\EstiloAplicacion.java
 C:\OCXRST\OrdendeComprasRST\src\main\java\com\mycompany\ocxrst\util\IconoVentanaUtil.java
 C:\OCXRST\OrdendeComprasRST\src\main\java\com\mycompany\ocxrst\util\ImagenUtil.java

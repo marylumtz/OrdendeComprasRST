@@ -365,16 +365,16 @@ public class PROVEEDORES extends javax.swing.JFrame {
             try (FileInputStream fis = new FileInputStream(archivoOrdenes);
                     Workbook libro = new XSSFWorkbook(fis)) {
                 for (Row fila : libro.getSheetAt(0)) {
-                    if (fila.getRowNum() == 0 || !noOrden.equalsIgnoreCase(ventana.leerCelda(fila, 0))) {
+                    if (fila.getRowNum() == 0 || !noOrden.equalsIgnoreCase(PROVEEDORES.leerCelda(fila, 0))) {
                         continue;
                     }
                     Object[] datos = new Object[14];
-                    datos[2] = ventana.leerCelda(fila, 0);
-                    datos[8] = ventana.leerCelda(fila, 21);
-                    datos[9] = ventana.leerCelda(fila, 22);
+                    datos[2] = PROVEEDORES.leerCelda(fila, 0);
+                    datos[8] = PROVEEDORES.leerCelda(fila, 21);
+                    datos[9] = PROVEEDORES.leerCelda(fila, 22);
                     datos[10] = ventana.calcularPendientePago(
                             String.valueOf(datos[8]), String.valueOf(datos[9]));
-                    datos[13] = ventana.leerCelda(fila, 23);
+                    datos[13] = PROVEEDORES.leerCelda(fila, 23);
                     modelo.addRow(datos);
                     break;
                 }

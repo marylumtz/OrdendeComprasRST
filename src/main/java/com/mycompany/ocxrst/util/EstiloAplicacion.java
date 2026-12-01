@@ -24,6 +24,9 @@ public final class EstiloAplicacion {
     private static final javax.swing.Painter<JComponent> PINTOR_FLECHA_COMBO_VACIO
             = (graphics, componente, ancho, alto) -> { };
     public static final Color FONDO_PANTALLA = new Color(240, 246, 253);
+    public static final Color AZUL_ENCABEZADO = new Color(28, 82, 132);
+    public static final Color AZUL_PRIMARIO = new Color(31, 112, 184);
+    public static final Color TEXTO_PRIMARIO = new Color(24, 58, 104);
     private static final Font FUENTE_BASE = fuente(Font.PLAIN, 12);
     private static final Locale LOCALE_ES = Locale.forLanguageTag("es-MX");
 
@@ -528,6 +531,14 @@ public final class EstiloAplicacion {
         UIManager.put("OptionPane.noButtonText", "No");
         UIManager.put("OptionPane.okButtonText", "Aceptar");
         UIManager.put("OptionPane.cancelButtonText", "Cancelar");
+        UIManager.put("OptionPane.background", Color.WHITE);
+        UIManager.put("OptionPane.messageBackground", Color.WHITE);
+        UIManager.put("OptionPane.messageAreaBackground", Color.WHITE);
+        UIManager.put("OptionPane.messageForeground", TEXTO_PRIMARIO);
+        UIManager.put("OptionPane.buttonBackground", Color.WHITE);
+        UIManager.put("OptionPane.buttonAreaBackground", Color.WHITE);
+        UIManager.put("OptionPane.buttonForeground", AZUL_ENCABEZADO);
+        UIManager.put("Panel.background", Color.WHITE);
         UIManager.put("FileChooser.openButtonText", "Abrir");
         UIManager.put("FileChooser.saveButtonText", "Guardar");
         UIManager.put("FileChooser.cancelButtonText", "Cancelar");
@@ -554,6 +565,135 @@ public final class EstiloAplicacion {
             UIManager.put(componente + ".font", FUENTE_BASE);
         }
         configurarEstiloCamposTextoGlobal();
+    }
+
+    /**
+     * Muestra un diálogo de texto con decoración nativa de Windows y contenido
+     * blanco. Devuelve null cuando el usuario cancela.
+     */
+    public static String mostrarDialogoTexto(Component padre, String titulo,
+            String mensaje, String textoInicial) {
+        javax.swing.JPanel contenido = new javax.swing.JPanel(
+                new java.awt.BorderLayout(0, 8));
+        contenido.setBackground(Color.WHITE);
+        contenido.setBorder(javax.swing.BorderFactory.createEmptyBorder(4, 4, 4, 4));
+        javax.swing.JLabel etiquetaMensaje = new javax.swing.JLabel(mensaje);
+        etiquetaMensaje.setForeground(TEXTO_PRIMARIO);
+        contenido.add(etiquetaMensaje, java.awt.BorderLayout.NORTH);
+        javax.swing.JTextArea texto = new javax.swing.JTextArea(4, 34);
+        texto.setLineWrap(true);
+        texto.setWrapStyleWord(true);
+        aplicarEstiloCamposTexto(texto);
+        texto.setBorder(javax.swing.BorderFactory.createEmptyBorder(3, 5, 3, 5));
+        texto.setText(textoInicial == null ? "" : textoInicial);
+        javax.swing.JScrollPane desplazamiento = new javax.swing.JScrollPane(texto);
+        desplazamiento.setBorder(javax.swing.BorderFactory.createLineBorder(
+                new Color(170, 195, 220), 1));
+        contenido.add(desplazamiento, java.awt.BorderLayout.CENTER);
+
+        javax.swing.JOptionPane panelDialogo = new javax.swing.JOptionPane(
+                contenido, javax.swing.JOptionPane.QUESTION_MESSAGE,
+                javax.swing.JOptionPane.OK_CANCEL_OPTION);
+        panelDialogo.setBackground(Color.WHITE);
+        java.awt.Window ventanaPadre = padre == null
+                ? null : javax.swing.SwingUtilities.getWindowAncestor(padre);
+        javax.swing.JDialog dialogo = panelDialogo.createDialog(ventanaPadre, titulo);
+        dialogo.setDefaultCloseOperation(javax.swing.WindowConstants.DISPOSE_ON_CLOSE);
+        dialogo.setIconImage(null);
+        blanquearPanelesDialogo(dialogo);
+        dialogo.setLocationRelativeTo(padre);
+        aplicarColorBarraWindows(dialogo);
+        quitarIconoBarraWindows(dialogo);
+        dialogo.setVisible(true);
+        Object seleccion = panelDialogo.getValue();
+        if (!javax.swing.JOptionPane.UNINITIALIZED_VALUE.equals(seleccion)
+                && Integer.valueOf(javax.swing.JOptionPane.OK_OPTION).equals(seleccion)) {
+            return texto.getText().trim();
+        }
+        return null;
+    }
+
+    private static void blanquearPanelesDialogo(java.awt.Container contenedor) {
+        contenedor.setBackground(Color.WHITE);
+        for (java.awt.Component componente : contenedor.getComponents()) {
+            if (componente instanceof javax.swing.JPanel panel) {
+                panel.setBackground(Color.WHITE);
+            }
+            if (componente instanceof java.awt.Container hijo) {
+                blanquearPanelesDialogo(hijo);
+            }
+        }
+    }
+
+    private static void aplicarColorBarraWindows(javax.swing.JDialog dialogo) {
+        if (!System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win")) {
+            return;
+        }
+        try {
+            com.sun.jna.platform.win32.WinDef.HWND ventana = new com.sun.jna.platform.win32.WinDef.HWND(
+                    com.sun.jna.Native.getComponentPointer(dialogo));
+            com.sun.jna.ptr.IntByReference color = new com.sun.jna.ptr.IntByReference(
+                    132 * 65536 + 82 * 256 + 28);
+            DwmApi.INSTANCE.DwmSetWindowAttribute(
+                    ventana, 35, color, 4);
+        } catch (RuntimeException | UnsatisfiedLinkError ex) {
+            java.util.logging.Logger.getLogger(EstiloAplicacion.class.getName())
+                    .log(java.util.logging.Level.FINE,
+                            "No se pudo aplicar el color nativo de la barra de Windows", ex);
+        }
+    }
+
+    private static void quitarIconoBarraWindows(javax.swing.JDialog dialogo) {
+        if (!System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win")) {
+            return;
+        }
+        try {
+            com.sun.jna.platform.win32.WinDef.HWND ventana
+                    = new com.sun.jna.platform.win32.WinDef.HWND(
+                            com.sun.jna.Native.getComponentPointer(dialogo));
+            com.sun.jna.Pointer estilo = User32Native.INSTANCE.GetWindowLongPtrW(ventana, -20);
+            long estiloSinIcono = com.sun.jna.Pointer.nativeValue(estilo) | 0x00000001L;
+            User32Native.INSTANCE.SetWindowLongPtrW(ventana, -20,
+                    com.sun.jna.Pointer.createConstant(estiloSinIcono));
+            User32Native.INSTANCE.SendMessageW(ventana, 0x0080, com.sun.jna.Pointer.NULL,
+                    com.sun.jna.Pointer.NULL);
+            User32Native.INSTANCE.SendMessageW(ventana, 0x0080, com.sun.jna.Pointer.createConstant(1),
+                    com.sun.jna.Pointer.NULL);
+            User32Native.INSTANCE.SetWindowPos(ventana, null, 0, 0, 0, 0,
+                    0x0001 | 0x0002 | 0x0004 | 0x0020);
+        } catch (RuntimeException | UnsatisfiedLinkError ex) {
+            java.util.logging.Logger.getLogger(EstiloAplicacion.class.getName())
+                    .log(java.util.logging.Level.FINE,
+                            "No se pudo quitar el icono nativo de la barra de Windows", ex);
+        }
+    }
+
+    private interface DwmApi extends com.sun.jna.Library {
+
+        DwmApi INSTANCE = com.sun.jna.Native.load("dwmapi", DwmApi.class);
+
+        int DwmSetWindowAttribute(com.sun.jna.platform.win32.WinDef.HWND ventana,
+                int atributo, com.sun.jna.ptr.IntByReference valor, int tamaño);
+    }
+
+    private interface User32Native extends com.sun.jna.Library {
+
+        User32Native INSTANCE = com.sun.jna.Native.load("user32", User32Native.class);
+
+        com.sun.jna.Pointer GetWindowLongPtrW(
+                com.sun.jna.platform.win32.WinDef.HWND ventana, int indice);
+
+        com.sun.jna.Pointer SetWindowLongPtrW(
+                com.sun.jna.platform.win32.WinDef.HWND ventana, int indice,
+                com.sun.jna.Pointer valor);
+
+        boolean SetWindowPos(com.sun.jna.platform.win32.WinDef.HWND ventana,
+                com.sun.jna.platform.win32.WinDef.HWND ventanaDespues, int x, int y,
+                int ancho, int alto, int banderas);
+
+        com.sun.jna.Pointer SendMessageW(
+                com.sun.jna.platform.win32.WinDef.HWND ventana, int mensaje,
+                com.sun.jna.Pointer wParam, com.sun.jna.Pointer lParam);
     }
 
     private static void aplicarLookAndFeelNimbus() {

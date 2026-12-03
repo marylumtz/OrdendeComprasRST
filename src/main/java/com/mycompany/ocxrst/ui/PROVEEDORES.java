@@ -22,7 +22,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.awt.Desktop;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import javax.swing.JOptionPane;
@@ -499,7 +498,6 @@ public class PROVEEDORES extends javax.swing.JFrame {
             public java.awt.Component getTableCellRendererComponent(javax.swing.JTable tabla, Object valor,
                     boolean seleccionado, boolean foco, int fila, int columna) {
                 boolean verActivo = fila == accionSobreTabla[0] && accionSobreTabla[1] == 0;
-                boolean editarActivo = fila == accionSobreTabla[0] && accionSobreTabla[1] == 1;
                 String ver = verActivo ? "<u>VER</u>" : "VER";
                 String accionTexto = accionesDirectorio.getOrDefault(
                         String.valueOf(tabla.getValueAt(fila, 0)), "EDITAR");
@@ -526,10 +524,7 @@ public class PROVEEDORES extends javax.swing.JFrame {
                     celdaAccion.add(pendiente);
                     return celdaAccion;
                 }
-                String editar = editarActivo ? "<u>" + accionTexto + "</u>" : accionTexto;
-                javax.swing.JLabel etiqueta = new javax.swing.JLabel(
-                        "<html>" + ver + "&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;|&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;"
-                        + editar + "</html>");
+                javax.swing.JLabel etiqueta = new javax.swing.JLabel("<html>" + ver + "</html>");
                 etiqueta.setHorizontalAlignment(javax.swing.SwingConstants.CENTER);
                 etiqueta.setForeground(COLOR_AZUL);
                 etiqueta.setFont(new java.awt.Font("Segoe UI", java.awt.Font.BOLD, 10));
@@ -544,8 +539,7 @@ public class PROVEEDORES extends javax.swing.JFrame {
                 int columna = tabla.columnAtPoint(e.getPoint());
                 int accion = -1;
                 if (fila >= 0 && columna == 7) {
-                    java.awt.Rectangle limites = tabla.getCellRect(fila, columna, false);
-                    accion = e.getX() < limites.x + limites.width / 2 ? 0 : 1;
+                    accion = 0;
                     tabla.setCursor(java.awt.Cursor.getPredefinedCursor(
                             java.awt.Cursor.HAND_CURSOR));
                 } else {
@@ -570,22 +564,51 @@ public class PROVEEDORES extends javax.swing.JFrame {
             @Override public void mouseClicked(java.awt.event.MouseEvent e) {
                 int fila = tabla.rowAtPoint(e.getPoint());
                 int columna = tabla.columnAtPoint(e.getPoint());
-                if (fila >= 0 && columna == 7) {
-                    java.awt.Rectangle limites = tabla.getCellRect(fila, columna, false);
-                    int mitad = limites.x + limites.width / 2;
+                if (fila < 0) {
+                    return;
+                }
+                if (e.getClickCount() == 2) {
+                    abrirPdfProveedorDesdeDirectorio(fila);
+                } else if (columna == 7) {
                     String id = String.valueOf(modeloDirectorio.getValueAt(fila, 0));
                     boolean pendiente = !"EDITAR".equals(
                             accionesDirectorio.getOrDefault(id, "EDITAR"));
                     if (pendiente) {
                         ejecutarAccionDirectorio(fila);
-                    } else if (e.getX() < mitad) {
-                        abrirPdfProveedorDesdeDirectorio(fila);
                     } else {
-                        ejecutarAccionDirectorio(fila);
+                        abrirPdfProveedorDesdeDirectorio(fila);
                     }
-                } else if (fila >= 0) {
-                    abrirProveedorDesdeDirectorio(fila);
                 }
+            }
+        });
+        javax.swing.JPopupMenu menuContextual = new javax.swing.JPopupMenu();
+        javax.swing.JMenuItem editarProveedor = new javax.swing.JMenuItem("EDITAR");
+        editarProveedor.addActionListener(e -> {
+            int filaSeleccionada = tabla.getSelectedRow();
+            if (filaSeleccionada >= 0) {
+                abrirProveedorDesdeDirectorio(filaSeleccionada);
+            }
+        });
+        menuContextual.add(editarProveedor);
+        tabla.addMouseListener(new java.awt.event.MouseAdapter() {
+            private void mostrarMenuContextual(java.awt.event.MouseEvent e) {
+                if (!e.isPopupTrigger()) {
+                    return;
+                }
+                int fila = tabla.rowAtPoint(e.getPoint());
+                if (fila < 0) {
+                    return;
+                }
+                tabla.setRowSelectionInterval(fila, fila);
+                menuContextual.show(tabla, e.getX(), e.getY());
+            }
+
+            @Override public void mousePressed(java.awt.event.MouseEvent e) {
+                mostrarMenuContextual(e);
+            }
+
+            @Override public void mouseReleased(java.awt.event.MouseEvent e) {
+                mostrarMenuContextual(e);
             }
         });
         javax.swing.JScrollPane scroll = new javax.swing.JScrollPane(tabla);
@@ -823,12 +846,8 @@ public class PROVEEDORES extends javax.swing.JFrame {
             return;
         }
         try {
-            if (!Desktop.isDesktopSupported()
-                    || !Desktop.getDesktop().isSupported(Desktop.Action.OPEN)) {
-                throw new IOException("El sistema no admite abrir archivos PDF automáticamente.");
-            }
-            Desktop.getDesktop().open(archivoPdf);
-        } catch (IOException | SecurityException ex) {
+            VisorPDF.mostrar(this, archivoPdf);
+        } catch (IOException ex) {
             mostrarError("No se pudo abrir el PDF del proveedor.", ex);
         }
     }
@@ -1205,14 +1224,9 @@ public class PROVEEDORES extends javax.swing.JFrame {
             refrescarListaPdf(carpetaPdfProveedorActual);
             return;
         }
-        if (!Desktop.isDesktopSupported() || !Desktop.getDesktop().isSupported(Desktop.Action.OPEN)) {
-            mostrarError("Este equipo no permite abrir documentos PDF desde la aplicación.",
-                    new IOException("La acción OPEN no está disponible."));
-            return;
-        }
         try {
-            Desktop.getDesktop().open(archivo);
-        } catch (IOException | SecurityException ex) {
+            VisorPDF.mostrar(this, archivo);
+        } catch (IOException ex) {
             mostrarError("No se pudo abrir el documento PDF.", ex);
         }
     }

@@ -39,19 +39,35 @@ public final class VisorPDF extends JDialog {
         barra.setFloatable(false);
         JButton disminuir = builder.buildZoomOutButton();
         JButton aumentar = builder.buildZoomInButton();
-        JButton imprimir = builder.buildPrintButton();
-        for (java.awt.event.ActionListener listener : imprimir.getActionListeners()) {
-            imprimir.removeActionListener(listener);
-        }
-        imprimir.addActionListener(e -> guardarComo());
-        imprimir.setText("Guardar PDF");
+        javax.swing.JLabel guardar = new javax.swing.JLabel("Guardar PDF", iconoGuardar(),
+                javax.swing.SwingConstants.LEFT);
+        guardar.setToolTipText("Guardar una copia del PDF");
+        guardar.setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
+        guardar.setBorder(javax.swing.BorderFactory.createEmptyBorder(3, 3, 3, 3));
+        guardar.addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override
+            public void mouseEntered(java.awt.event.MouseEvent e) {
+                guardar.setText("<html><u>Guardar PDF</u></html>");
+            }
+
+            @Override
+            public void mouseExited(java.awt.event.MouseEvent e) {
+                guardar.setText("Guardar PDF");
+            }
+
+            @Override
+            public void mouseClicked(java.awt.event.MouseEvent e) {
+                if (java.awt.event.MouseUtilities.isLeftMouseButton(e)) {
+                    guardarComo();
+                }
+            }
+        });
         disminuir.setToolTipText("Disminuir tamaño");
         aumentar.setToolTipText("Aumentar tamaño");
-        imprimir.setToolTipText("Guardar una copia del PDF");
         barra.add(disminuir);
         barra.add(aumentar);
         barra.addSeparator();
-        barra.add(imprimir);
+        barra.add(guardar);
         setLayout(new BorderLayout());
         add(barra, BorderLayout.NORTH);
         add(controller.getDocumentViewController().getViewContainer(),
@@ -87,6 +103,39 @@ public final class VisorPDF extends JDialog {
     public void dispose() {
         controller.dispose();
         super.dispose();
+    }
+
+    private static javax.swing.Icon iconoGuardar() {
+        return new javax.swing.Icon() {
+            @Override
+            public int getIconWidth() {
+                return 18;
+            }
+
+            @Override
+            public int getIconHeight() {
+                return 18;
+            }
+
+            @Override
+            public void paintIcon(java.awt.Component componente, java.awt.Graphics graphics,
+                    int x, int y) {
+                java.awt.Graphics2D g = (java.awt.Graphics2D) graphics.create();
+                try {
+                    g.translate(x, y);
+                    g.setColor(new java.awt.Color(55, 55, 55));
+                    g.setStroke(new java.awt.BasicStroke(1.5f,
+                            java.awt.BasicStroke.CAP_ROUND, java.awt.BasicStroke.JOIN_ROUND));
+                    g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING,
+                            java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+                    g.drawRoundRect(1, 1, 16, 16, 2, 2);
+                    g.drawRect(4, 2, 7, 5);
+                    g.drawRect(4, 11, 10, 5);
+                } finally {
+                    g.dispose();
+                }
+            }
+        };
     }
 
     private void guardarComo() {

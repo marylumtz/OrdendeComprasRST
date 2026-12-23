@@ -27,7 +27,6 @@ import java.security.KeyStore;
 import java.security.PrivateKey;
 import java.security.cert.X509Certificate;
 import java.text.SimpleDateFormat;
-import java.util.Locale;
 import javax.swing.JOptionPane;
 import javax.swing.table.DefaultTableModel;
 import org.apache.poi.ss.usermodel.*;
@@ -1468,8 +1467,7 @@ public class ORDENCOMPRA extends javax.swing.JFrame {
                 cancelarOrden.setVisible(autorizada && !cancelada);
                 recibirOrden.setVisible(autorizada && !cancelada);
                 abonarOrden.setVisible(autorizada && !cancelada);
-                recibirOrden.setEnabled(autorizada && !cancelada
-                        && ordenTieneMercanciaPendiente(numero));
+                recibirOrden.setEnabled(autorizada && !cancelada);
                 abonarOrden.setEnabled(autorizada && !cancelada
                         && ordenTieneSaldoPendiente(numero));
                 menuContextual.show(tabla, evento.getX(), evento.getY());

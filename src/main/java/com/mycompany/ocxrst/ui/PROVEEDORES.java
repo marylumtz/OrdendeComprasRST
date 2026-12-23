@@ -46,6 +46,10 @@ public class PROVEEDORES extends javax.swing.JFrame {
         "ORDENCOMPRA", "PROVEEDOR", "FECHA_RECIBIDO", "HORA_RECIBIDO",
         "USUARIO", "NOMBRE_USUARIO", "MODELO", "CANTIDAD", "TIPO_RECEPCION"
     };
+    private static final String[] ENCABEZADOS_SERIES_RECEPCION = {
+        "ID_RECEPCION", "ORDENCOMPRA", "CODIGO_PRODUCTO", "NUMERO_SERIE",
+        "FECHA_RECIBIDO", "USUARIO", "NOMBRE_USUARIO", "GARANTIA_VENCE"
+    };
     private static final String[] ENCABEZADOS_INCIDENCIAS = {
         "ORDENCOMPRA", "FECHA", "CODIGO_PRODUCTO", "PRODUCTO", "CANTIDAD",
         "TIPO", "DESCRIPCION", "REGISTRADO_POR", "ESTATUS"
@@ -55,6 +59,7 @@ public class PROVEEDORES extends javax.swing.JFrame {
         "TIPO", "CONDICION", "GUIA", "ACCION_SOLICITADA", "MOTIVO",
         "REGISTRADO_POR", "ESTATUS"
     };
+    private static final int DIAS_ALERTA_SERIES_PENDIENTES = 7;
     private static final ProveedorRepository PROVEEDOR_REPOSITORY = new ProveedorRepository();
     private static final InventarioRepository INVENTARIO_REPOSITORY = new InventarioRepository();
     private final ProveedorRepository proveedorRepository = new ProveedorRepository();
@@ -113,7 +118,8 @@ public class PROVEEDORES extends javax.swing.JFrame {
     public static void mostrarAlertaEntregasPendientes(java.awt.Component parent) {
         java.util.List<String> alertasEntrega = obtenerAlertasEntregasPendientes();
         java.util.List<String> alertasPago = obtenerAlertasPagosPendientes();
-        if (alertasEntrega.isEmpty() && alertasPago.isEmpty()) {
+        java.util.List<String> alertasSeries = obtenerAlertasSeriesPendientes();
+        if (alertasEntrega.isEmpty() && alertasPago.isEmpty() && alertasSeries.isEmpty()) {
             return;
         }
 
@@ -124,9 +130,12 @@ public class PROVEEDORES extends javax.swing.JFrame {
         if (!alertasPago.isEmpty()) {
             secciones.add("PAGOS:\n" + String.join("\n", alertasPago));
         }
+        if (!alertasSeries.isEmpty()) {
+            secciones.add("NÚMEROS DE SERIE PENDIENTES:\n" + String.join("\n", alertasSeries));
+        }
         Object[] opciones = {"HISTORIAL DE COMPRAS", "CANCELAR"};
         JOptionPane alerta = new JOptionPane(
-                "Vencimientos o límites dentro de 7 días:\n\n" + String.join("\n\n", secciones),
+                "Revisa las siguientes alertas:\n\n" + String.join("\n\n", secciones),
                 JOptionPane.WARNING_MESSAGE,
                 JOptionPane.DEFAULT_OPTION,
                 null,
@@ -156,8 +165,97 @@ public class PROVEEDORES extends javax.swing.JFrame {
     }
 
     public static int contarAlertasEntregasPendientes() {
-        return obtenerAlertasEntregasPendientes().size() + obtenerAlertasPagosPendientes().size();
+        return obtenerAlertasEntregasPendientes().size()
+                + obtenerAlertasPagosPendientes().size()
+                + obtenerAlertasSeriesPendientes().size();
     }//contarAlertasEntregasPendientes
+
+    private static java.util.List<String> obtenerAlertasSeriesPendientes() {
+        java.util.List<String> alertas = new java.util.ArrayList<>();
+        File archivoRegistro = AppConfig.resolveBaseFile("REGISTRORECIBIR.xlsx");
+        if (!archivoRegistro.exists() || archivoRegistro.length() == 0) {
+            return alertas;
+        }
+
+        java.util.Map<String, SeriesPendientes> pendientesPorProducto = new java.util.LinkedHashMap<>();
+        try (FileInputStream fis = new FileInputStream(archivoRegistro);
+                Workbook libro = new XSSFWorkbook(fis)) {
+            Sheet hojaRecepciones = libro.getSheet("REGISTRORECIBIR");
+            Sheet hojaSeries = libro.getSheet("SERIES_RECEPCION");
+            if (hojaRecepciones == null || hojaSeries == null) {
+                return alertas;
+            }
+
+            for (Row fila : hojaRecepciones) {
+                if (fila.getRowNum() == 0) {
+                    continue;
+                }
+                String orden = leerCelda(fila, 0);
+                String codigo = leerCelda(fila, 6);
+                java.time.LocalDate fecha = obtenerFechaLocal(leerCelda(fila, 2));
+                double cantidad = parseMontoAlerta(leerCelda(fila, 7));
+                if (orden.isBlank() || codigo.isBlank() || fecha == null || cantidad <= 0) {
+                    continue;
+                }
+
+                String clave = orden.toUpperCase(java.util.Locale.ROOT) + "|"
+                        + codigo.toUpperCase(java.util.Locale.ROOT);
+                SeriesPendientes datos = pendientesPorProducto.computeIfAbsent(
+                        clave, ignorado -> new SeriesPendientes(orden, codigo));
+                datos.cantidadRecibida += cantidad;
+                if (datos.ultimaRecepcion == null || fecha.isAfter(datos.ultimaRecepcion)) {
+                    datos.ultimaRecepcion = fecha;
+                }
+            }
+
+            for (Row fila : hojaSeries) {
+                if (fila.getRowNum() == 0 || leerCelda(fila, 3).isBlank()) {
+                    continue;
+                }
+                String orden = leerCelda(fila, 1);
+                String codigo = leerCelda(fila, 2);
+                String clave = orden.toUpperCase(java.util.Locale.ROOT) + "|"
+                        + codigo.toUpperCase(java.util.Locale.ROOT);
+                SeriesPendientes datos = pendientesPorProducto.get(clave);
+                if (datos != null) {
+                    datos.seriesCapturadas++;
+                }
+            }
+        } catch (Exception ex) {
+            logger.log(java.util.logging.Level.WARNING,
+                    "No se pudieron revisar números de serie pendientes.", ex);
+            return alertas;
+        }
+
+        java.time.LocalDate fechaLimite = java.time.LocalDate.now()
+                .minusDays(DIAS_ALERTA_SERIES_PENDIENTES);
+        for (SeriesPendientes datos : pendientesPorProducto.values()) {
+            int faltantes = (int) Math.ceil(datos.cantidadRecibida) - datos.seriesCapturadas;
+            if (faltantes > 0 && datos.ultimaRecepcion != null
+                    && !datos.ultimaRecepcion.isAfter(fechaLimite)) {
+                alertas.add(String.format(java.util.Locale.ROOT,
+                        "Orden %s - producto %s: faltan %d número(s) de serie por capturar "
+                                + "(recepción del %s).",
+                        datos.orden, datos.codigo, faltantes,
+                        datos.ultimaRecepcion.format(
+                                java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"))));
+            }
+        }
+        return alertas;
+    }//obtenerAlertasSeriesPendientes
+
+    private static final class SeriesPendientes {
+        private final String orden;
+        private final String codigo;
+        private double cantidadRecibida;
+        private int seriesCapturadas;
+        private java.time.LocalDate ultimaRecepcion;
+
+        private SeriesPendientes(String orden, String codigo) {
+            this.orden = orden;
+            this.codigo = codigo;
+        }
+    }
 
     public static int contarOrdenesRegistradas() {
         File archivoOrdenes = AppConfig.registroCFile();
@@ -509,6 +607,7 @@ public class PROVEEDORES extends javax.swing.JFrame {
                             ? tabla.getSelectionBackground()
                             : (fila % 2 == 0 ? java.awt.Color.WHITE : new java.awt.Color(248, 249, 251)));
                     String accionVisible = accionTexto.replace(" DE ", " DE<br>");
+                    boolean editarActivo = fila == accionSobreTabla[0] && accionSobreTabla[1] == 0;
                     javax.swing.JLabel pendiente = new javax.swing.JLabel(
                             "<html><div style='text-align:center'>"
                             + (editarActivo ? "<u>" + accionVisible + "</u>" : accionVisible)
@@ -1071,7 +1170,7 @@ public class PROVEEDORES extends javax.swing.JFrame {
         campo.setPreferredSize(new java.awt.Dimension(100, 30));
         campo.setBorder(javax.swing.BorderFactory.createCompoundBorder(
                 javax.swing.BorderFactory.createLineBorder(COLOR_BORDE_CAMPO),
-                javax.swing.BorderFactory.createEmptyBorder(4, 8, 4, 8)));
+                javax.swing.BorderFactory.createEmptyBorder(3, 7, 3, 7)));
     }
 
     private void reconstruirPanelCuentasBancarias() {
@@ -4022,6 +4121,9 @@ public class PROVEEDORES extends javax.swing.JFrame {
         }
 
         String[] columnasProductos = {"C\u00d3DIGO", "DESCRIPCI\u00d3N", "UNIDAD", "CANTIDAD", "RECIBIDO", "PENDIENTE", "RECIBIR AHORA", "PRECIO", "IMPORTE"};
+        java.util.Map<String, java.util.List<String>> seriesPorProducto = new java.util.LinkedHashMap<>();
+        java.util.Map<String, java.util.List<String>> fechasGarantiaPorProducto =
+                new java.util.LinkedHashMap<>();
         javax.swing.table.DefaultTableModel modeloProductos = new javax.swing.table.DefaultTableModel(columnasProductos, 0) {
             @Override
             public boolean isCellEditable(int fila, int columna) {
@@ -4262,13 +4364,22 @@ public class PROVEEDORES extends javax.swing.JFrame {
         controlesRecepcion.setOpaque(false);
         controlesRecepcion.add(accionesRecepcion, java.awt.BorderLayout.WEST);
 
+        javax.swing.JButton botonSeries = new javax.swing.JButton("CAPTURAR NÚMEROS DE SERIE");
+        botonSeries.setForeground(COLOR_AZUL);
+        botonSeries.setFocusPainted(false);
+        botonSeries.setEnabled(ordenAutorizada && !ordenFinalizada && !ordenCancelada
+                && hayProductosConSeries(modeloProductos));
+        botonSeries.addActionListener(e -> capturarSeriesEnTabla(noOrden, modeloProductos,
+                seriesPorProducto, fechasGarantiaPorProducto, tablaProductos));
+
         javax.swing.JButton botonRecibir = new javax.swing.JButton("RECIBIR MERCANCIA");
         botonRecibir.setBackground(new java.awt.Color(0, 95, 131));
         botonRecibir.setForeground(java.awt.Color.WHITE);
         botonRecibir.setEnabled(ordenAutorizada && !ordenFinalizada && !ordenCancelada
                 && !ordenMercanciaRecibida(noOrden) && hayPendienteRecibir(modeloProductos));
         botonRecibir.addActionListener(e -> {
-            if (recibirMercancia(noOrden, modeloProductos)) {
+            if (recibirMercancia(noOrden, modeloProductos, seriesPorProducto,
+                    fechasGarantiaPorProducto)) {
                 botonRecibir.setEnabled(ordenAutorizada && !ordenFinalizada && !ordenCancelada
                         && !ordenMercanciaRecibida(noOrden) && hayPendienteRecibir(modeloProductos));
                 if (tablaHistorial != null) {
@@ -4277,6 +4388,7 @@ public class PROVEEDORES extends javax.swing.JFrame {
             }
         });
         javax.swing.JPanel panelRecibir = new javax.swing.JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT));
+        panelRecibir.add(botonSeries);
         panelRecibir.add(botonRecibir);
         controlesRecepcion.add(panelRecibir, java.awt.BorderLayout.EAST);
         javax.swing.JPanel inferiorProductos = new javax.swing.JPanel(new java.awt.BorderLayout(0, 8));
@@ -4817,7 +4929,7 @@ public class PROVEEDORES extends javax.swing.JFrame {
 
         javax.swing.JPanel contenido = new javax.swing.JPanel(new java.awt.BorderLayout());
         javax.swing.JLabel titulo = new javax.swing.JLabel("REGISTRAR DEVOLUCIÓN");
-        titulo.setFont(new java.awt.Font("Segoe UI", java.awt.Font.BOLD, 20));
+        titulo.setFont(new java.awt.Font("Segoe UI", java.awt.Font.BOLD, 17));
         titulo.setForeground(COLOR_AZUL);
         contenido.add(titulo, java.awt.BorderLayout.NORTH);
         contenido.add(formulario, java.awt.BorderLayout.CENTER);
@@ -5018,7 +5130,7 @@ public class PROVEEDORES extends javax.swing.JFrame {
         return new TarjetaResumen(tarjeta, etiquetaValor);
     }//crearTarjetaRecepcion
 
-    private java.time.LocalDate obtenerFechaLocal(String texto) {
+    private static java.time.LocalDate obtenerFechaLocal(String texto) {
         if (texto == null || texto.isBlank()) {
             return null;
         }
@@ -5096,7 +5208,9 @@ public class PROVEEDORES extends javax.swing.JFrame {
         }
     }//ocultarColumnasProductos
 
-    private boolean recibirMercancia(String noOrden, javax.swing.table.DefaultTableModel modeloProductos) {
+    private boolean recibirMercancia(String noOrden, javax.swing.table.DefaultTableModel modeloProductos,
+            java.util.Map<String, java.util.List<String>> seriesPorProducto,
+            java.util.Map<String, java.util.List<String>> fechasGarantiaPorProducto) {
         if (!ordenAutorizada(noOrden)) {
             JOptionPane.showMessageDialog(this,
                     "La orden " + noOrden + " aún no está autorizada y no puede recibir mercancía.",
@@ -5122,7 +5236,7 @@ public class PROVEEDORES extends javax.swing.JFrame {
             return false;
         }
 
-        String errorRecepcion = validarCantidadesARecibir(modeloProductos);
+        String errorRecepcion = validarCantidadesARecibir(modeloProductos, seriesPorProducto);
         if (errorRecepcion != null) {
             JOptionPane.showMessageDialog(this, errorRecepcion, "Recibir mercancia", JOptionPane.WARNING_MESSAGE);
             return false;
@@ -5177,7 +5291,8 @@ public class PROVEEDORES extends javax.swing.JFrame {
                 INVENTARIO_REPOSITORY.guardarLibro(libroInventarios, archivoInventarios);
             }
 
-            registrarMovimientosRecepcion(noOrden, modeloProductos);
+            registrarMovimientosRecepcion(noOrden, modeloProductos, seriesPorProducto,
+                    fechasGarantiaPorProducto);
             actualizarRecepcionOrden(noOrden, modeloProductos);
             PRINCIPAL.actualizarAlarmasEnTiempoReal();
             JOptionPane.showMessageDialog(this, "Recepcion registrada en el historial y sumada al inventario correctamente.");
@@ -5187,6 +5302,926 @@ public class PROVEEDORES extends javax.swing.JFrame {
             return false;
         }
     }//recibirMercancia
+
+    private boolean hayProductosConSeries(javax.swing.table.DefaultTableModel modeloProductos) {
+        for (int fila = 0; fila < modeloProductos.getRowCount(); fila++) {
+            double recibido = parseNumeroInventario(obtenerValorModelo(modeloProductos, fila, 4));
+            double pendiente = parseNumeroInventario(obtenerValorModelo(modeloProductos, fila, 5));
+            if ((recibido > 0 || pendiente > 0)
+                    && productoRequiereSerie(obtenerValorModelo(modeloProductos, fila, 0))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void capturarSeriesEnTabla(String noOrden,
+            javax.swing.table.DefaultTableModel modeloProductos,
+            java.util.Map<String, java.util.List<String>> seriesPorProducto,
+            java.util.Map<String, java.util.List<String>> fechasGarantiaPorProducto,
+            javax.swing.JTable tablaProductos) {
+        String[] columnas = {"CÓDIGO", "DESCRIPCIÓN", "RECIBIDO", "SERIES"};
+        javax.swing.table.DefaultTableModel modeloLista = new javax.swing.table.DefaultTableModel(columnas, 0) {
+            @Override
+            public boolean isCellEditable(int fila, int columna) {
+                return false;
+            }
+        };
+        java.util.List<Integer> filasProducto = new java.util.ArrayList<>();
+        java.util.Map<String, java.util.List<String>> seriesTrabajo = new java.util.LinkedHashMap<>();
+        java.util.Map<String, java.util.List<String>> fechasTrabajo = new java.util.LinkedHashMap<>();
+        for (int fila = 0; fila < modeloProductos.getRowCount(); fila++) {
+            int recibido = (int) parseNumeroInventario(obtenerValorModelo(modeloProductos, fila, 4));
+            int pendiente = (int) parseNumeroInventario(obtenerValorModelo(modeloProductos, fila, 5));
+            if (recibido <= 0 && pendiente <= 0) {
+                continue;
+            }
+            String codigo = obtenerValorModelo(modeloProductos, fila, 0);
+            if (!productoRequiereSerie(codigo)) {
+                continue;
+            }
+            String clave = codigo.toUpperCase(java.util.Locale.ROOT);
+            java.util.List<String> series = new java.util.ArrayList<>(seriesPorProducto.getOrDefault(
+                    clave, new java.util.ArrayList<>()));
+            java.util.List<String> fechasGarantia = new java.util.ArrayList<>(
+                    fechasGarantiaPorProducto.getOrDefault(clave, new java.util.ArrayList<>()));
+            if (series.isEmpty() && pendiente <= 0) {
+                try {
+                    series.addAll(cargarSeriesRegistradas(noOrden, codigo));
+                    fechasGarantia.addAll(cargarGarantiasRegistradas(noOrden, codigo));
+                } catch (IOException ex) {
+                    mostrarError("No se pudieron cargar las series registradas.", ex);
+                    return;
+                }
+            }
+            seriesTrabajo.put(clave, series);
+            while (fechasGarantia.size() < series.size()) {
+                fechasGarantia.add("");
+            }
+            fechasTrabajo.put(clave, fechasGarantia);
+            modeloLista.addRow(new Object[]{codigo,
+                obtenerValorModelo(modeloProductos, fila, 1),
+                recibido, series.size() + " / " + Math.max(recibido, pendiente)});
+            filasProducto.add(fila);
+        }
+
+        javax.swing.JTable tablaLista = new javax.swing.JTable(modeloLista);
+        tablaLista.setSelectionMode(javax.swing.ListSelectionModel.SINGLE_SELECTION);
+        tablaLista.setRowHeight(26);
+        tablaLista.setFillsViewportHeight(true);
+        tablaLista.setSelectionBackground(COLOR_AZUL);
+        tablaLista.setSelectionForeground(java.awt.Color.WHITE);
+        tablaLista.getTableHeader().setBackground(COLOR_AZUL_PALIDO);
+        tablaLista.getTableHeader().setForeground(COLOR_AZUL_OSCURO);
+        tablaLista.getColumnModel().getColumn(0).setPreferredWidth(90);
+        tablaLista.getColumnModel().getColumn(1).setPreferredWidth(220);
+        tablaLista.getColumnModel().getColumn(3).setPreferredWidth(80);
+
+        String[] columnasSeries = {"#", "NÚMERO DE SERIE", "VENCE GARANTÍA", "ESTATUS"};
+        javax.swing.table.DefaultTableModel modeloSeries = new javax.swing.table.DefaultTableModel(
+                columnasSeries, 0) {
+            @Override
+            public boolean isCellEditable(int fila, int columna) {
+                return false;
+            }
+        };
+        javax.swing.JTable tablaSeries = new javax.swing.JTable(modeloSeries);
+        tablaSeries.setRowHeight(24);
+        tablaSeries.setFillsViewportHeight(true);
+        tablaSeries.getTableHeader().setBackground(COLOR_AZUL_PALIDO);
+        tablaSeries.getTableHeader().setForeground(COLOR_AZUL_OSCURO);
+        tablaSeries.getColumnModel().getColumn(0).setPreferredWidth(40);
+        tablaSeries.getColumnModel().getColumn(1).setPreferredWidth(260);
+        tablaSeries.getColumnModel().getColumn(2).setPreferredWidth(130);
+        tablaSeries.getColumnModel().getColumn(3).setPreferredWidth(110);
+
+        javax.swing.JTextField campoSerie = new javax.swing.JTextField();
+        campoSerie.setFont(new java.awt.Font("Segoe UI", java.awt.Font.PLAIN, 12));
+        campoSerie.setForeground(java.awt.Color.BLACK);
+        campoSerie.setBackground(java.awt.Color.WHITE);
+        campoSerie.setCaretColor(java.awt.Color.BLACK);
+        campoSerie.setPreferredSize(new java.awt.Dimension(0, 42));
+        campoSerie.setMinimumSize(new java.awt.Dimension(180, 42));
+        campoSerie.setBorder(javax.swing.BorderFactory.createCompoundBorder(
+                javax.swing.BorderFactory.createLineBorder(COLOR_AZUL, 2),
+                javax.swing.BorderFactory.createEmptyBorder(5, 9, 5, 9)));
+        javax.swing.JDialog dialogo = new javax.swing.JDialog(
+                (java.awt.Frame) null, "Captura de números de serie", true);
+        javax.swing.JLabel productoSeleccionado = new javax.swing.JLabel("Selecciona un producto");
+        productoSeleccionado.setFont(new java.awt.Font("Segoe UI", java.awt.Font.BOLD, 12));
+        productoSeleccionado.setForeground(new java.awt.Color(20, 30, 55));
+        javax.swing.JLabel cantidad = new javax.swing.JLabel("-");
+        javax.swing.JLabel contador = new javax.swing.JLabel("-");
+        javax.swing.JProgressBar progreso = new javax.swing.JProgressBar(0, 100);
+        progreso.setStringPainted(true);
+        progreso.setForeground(COLOR_VERDE);
+        progreso.setBackground(new java.awt.Color(232, 238, 232));
+        progreso.setUI(new javax.swing.plaf.basic.BasicProgressBarUI() {
+            @Override
+            protected void paintString(java.awt.Graphics graphics, int x, int y,
+                    int ancho, int alto, int porcentaje, java.awt.Insets insets) {
+                graphics.setColor(progreso.getValue() >= progreso.getMaximum()
+                        ? java.awt.Color.WHITE : COLOR_VERDE);
+                super.paintString(graphics, x, y, ancho, alto, porcentaje, insets);
+            }
+        });
+        javax.swing.JButton agregar = new javax.swing.JButton("+  Agregar");
+        agregar.setBackground(COLOR_AZUL);
+        agregar.setForeground(java.awt.Color.WHITE);
+        agregar.setFocusPainted(false);
+        agregar.setFont(new java.awt.Font("Segoe UI", java.awt.Font.BOLD, 11));
+        agregar.setPreferredSize(new java.awt.Dimension(130, 42));
+        javax.swing.JButton eliminar = new javax.swing.JButton("Eliminar");
+        javax.swing.JButton aceptar = new javax.swing.JButton("Aceptar");
+        javax.swing.JButton cancelar = new javax.swing.JButton("Cancelar");
+
+        Runnable actualizarDetalle = () -> {
+            int filaTabla = tablaLista.getSelectedRow();
+            modeloSeries.setRowCount(0);
+            if (filaTabla < 0) {
+                productoSeleccionado.setText("Selecciona un producto");
+                cantidad.setText("-");
+                contador.setText("-");
+                progreso.setValue(0);
+                return;
+            }
+            int indice = tablaLista.convertRowIndexToModel(filaTabla);
+            int filaProducto = filasProducto.get(indice);
+            String codigo = obtenerValorModelo(modeloProductos, filaProducto, 0);
+            String descripcion = obtenerValorModelo(modeloProductos, filaProducto, 1);
+            int recibido = (int) parseNumeroInventario(obtenerValorModelo(modeloProductos, filaProducto, 4));
+            int pendiente = (int) parseNumeroInventario(obtenerValorModelo(modeloProductos, filaProducto, 5));
+            java.util.List<String> series = seriesTrabajo.get(codigo.toUpperCase(java.util.Locale.ROOT));
+            java.util.List<String> fechasGarantia = fechasTrabajo.get(
+                    codigo.toUpperCase(java.util.Locale.ROOT));
+            int limite = Math.max(recibido, pendiente);
+            productoSeleccionado.setText("<html><b>" + codigo + "</b> - "
+                    + descripcion + "</html>");
+            cantidad.setText(recibido + " unidades");
+            contador.setText(series.size() + " de " + limite);
+            int porcentaje = limite == 0 ? 0 : Math.min(100, series.size() * 100 / limite);
+            progreso.setValue(porcentaje);
+            boolean completo = porcentaje >= 100;
+            progreso.setForeground(completo ? COLOR_VERDE : COLOR_AZUL);
+            progreso.setBackground(completo ? COLOR_VERDE
+                    : new java.awt.Color(232, 238, 232));
+            for (int indiceSerie = 0; indiceSerie < series.size(); indiceSerie++) {
+                modeloSeries.addRow(new Object[]{indiceSerie + 1, series.get(indiceSerie),
+                    fechasGarantia.get(indiceSerie), "Registrado"});
+            }
+        };
+        tablaLista.getSelectionModel().addListSelectionListener(e -> {
+            if (!e.getValueIsAdjusting()) {
+                actualizarDetalle.run();
+            }
+        });
+        tablaSeries.addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override public void mouseClicked(java.awt.event.MouseEvent evento) {
+                if (evento.getClickCount() != 2 || evento.getButton()
+                        != java.awt.event.MouseEvent.BUTTON1) {
+                    return;
+                }
+                int filaSerie = tablaSeries.rowAtPoint(evento.getPoint());
+                int filaLista = tablaLista.getSelectedRow();
+                if (filaSerie < 0 || filaLista < 0) {
+                    return;
+                }
+                int indiceSerie = tablaSeries.convertRowIndexToModel(filaSerie);
+                int indiceProducto = tablaLista.convertRowIndexToModel(filaLista);
+                int filaProducto = filasProducto.get(indiceProducto);
+                java.util.List<String> series = seriesTrabajo.get(
+                        obtenerValorModelo(modeloProductos, filaProducto, 0)
+                                .toUpperCase(java.util.Locale.ROOT));
+                java.util.List<String> fechasGarantia = fechasTrabajo.get(
+                        obtenerValorModelo(modeloProductos, filaProducto, 0)
+                                .toUpperCase(java.util.Locale.ROOT));
+                String serieAnterior = series.get(indiceSerie);
+                String[] datosEditados = mostrarDialogoSerieConGarantia(dialogo, serieAnterior,
+                        fechasGarantia.get(indiceSerie));
+                if (datosEditados == null) {
+                    return;
+                }
+                String nuevaSerie = datosEditados[0].trim();
+                String nuevaFechaGarantia = datosEditados[1].trim();
+                if (nuevaSerie.isEmpty() || nuevaSerie.equals(serieAnterior)) {
+                    if (nuevaSerie.isEmpty()) {
+                        return;
+                    }
+                }
+                String serieNueva = nuevaSerie;
+                if (series.stream().anyMatch(valor -> valor.equalsIgnoreCase(serieNueva))) {
+                    JOptionPane.showMessageDialog(dialogo,
+                            "El número de serie ya fue capturado para este producto.",
+                            "Serie duplicada", JOptionPane.WARNING_MESSAGE);
+                    return;
+                }
+                try {
+                    if (serieYaRegistradaEnOtraFila(serieNueva, noOrden,
+                            obtenerValorModelo(modeloProductos, filaProducto, 0), serieAnterior)) {
+                        JOptionPane.showMessageDialog(dialogo,
+                                "El número de serie ya está registrado para otro producto o recepción.",
+                                "Serie duplicada", JOptionPane.WARNING_MESSAGE);
+                        return;
+                    }
+                } catch (IOException ex) {
+                    mostrarError("No se pudo validar el número de serie.", ex);
+                    return;
+                }
+                series.set(indiceSerie, serieNueva);
+                fechasGarantia.set(indiceSerie, nuevaFechaGarantia);
+                actualizarDetalle.run();
+                tablaLista.setRowSelectionInterval(filaLista, filaLista);
+            }
+        });
+
+        Runnable agregarSerie = () -> {
+            int filaLista = tablaLista.getSelectedRow();
+            if (filaLista < 0) {
+                JOptionPane.showMessageDialog(dialogo,
+                        "Selecciona un producto antes de agregar una serie.",
+                        "Producto requerido", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            String serie = campoSerie.getText().trim();
+            if (serie.isEmpty()) {
+                return;
+            }
+            int filaProducto = filasProducto.get(tablaLista.convertRowIndexToModel(filaLista));
+            String codigo = obtenerValorModelo(modeloProductos, filaProducto, 0);
+            java.util.List<String> series = seriesTrabajo.get(codigo.toUpperCase(java.util.Locale.ROOT));
+            java.util.List<String> fechasGarantia = fechasTrabajo.get(
+                    codigo.toUpperCase(java.util.Locale.ROOT));
+            int recibido = (int) parseNumeroInventario(obtenerValorModelo(modeloProductos, filaProducto, 4));
+            int pendiente = (int) parseNumeroInventario(obtenerValorModelo(modeloProductos, filaProducto, 5));
+            int limite = pendiente > 0 ? pendiente : recibido;
+            if (series.stream().anyMatch(valor -> valor.equalsIgnoreCase(serie))) {
+                JOptionPane.showMessageDialog(dialogo,
+                        "El número de serie ya fue capturado para este producto.",
+                        "Serie duplicada", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            try {
+                if (serieYaRegistrada(serie)) {
+                    JOptionPane.showMessageDialog(dialogo,
+                            "El número de serie ya está registrado para otro producto o recepción.",
+                            "Serie duplicada", JOptionPane.WARNING_MESSAGE);
+                    return;
+                }
+            } catch (IOException ex) {
+                mostrarError("No se pudo validar el número de serie.", ex);
+                return;
+            }
+            if (series.size() >= limite) {
+                JOptionPane.showMessageDialog(dialogo,
+                        "No puedes capturar más series que la cantidad del producto.",
+                        "Límite alcanzado", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            String fechaGarantia = mostrarDialogoFechaGarantia(dialogo);
+            if (fechaGarantia == null) {
+                return;
+            }
+            series.add(serie);
+            fechasGarantia.add(fechaGarantia);
+            modeloLista.setValueAt(series.size() + " / " + Math.max(recibido, pendiente),
+                    tablaLista.convertRowIndexToModel(filaLista), 3);
+            campoSerie.setText("");
+            campoSerie.requestFocusInWindow();
+            actualizarDetalle.run();
+            tablaLista.setRowSelectionInterval(filaLista, filaLista);
+        };
+        agregar.addActionListener(e -> agregarSerie.run());
+        campoSerie.addActionListener(e -> agregarSerie.run());
+        eliminar.addActionListener(e -> {
+            int filaSerie = tablaSeries.getSelectedRow();
+            int filaLista = tablaLista.getSelectedRow();
+            if (filaSerie < 0 || filaLista < 0) {
+                return;
+            }
+            int filaProducto = filasProducto.get(tablaLista.convertRowIndexToModel(filaLista));
+            java.util.List<String> series = seriesTrabajo.get(
+                    obtenerValorModelo(modeloProductos, filaProducto, 0).toUpperCase(java.util.Locale.ROOT));
+            java.util.List<String> fechasGarantia = fechasTrabajo.get(
+                    obtenerValorModelo(modeloProductos, filaProducto, 0)
+                            .toUpperCase(java.util.Locale.ROOT));
+            series.remove(tablaSeries.convertRowIndexToModel(filaSerie));
+            fechasGarantia.remove(tablaSeries.convertRowIndexToModel(filaSerie));
+            actualizarDetalle.run();
+            tablaLista.setRowSelectionInterval(filaLista, filaLista);
+        });
+        aceptar.addActionListener(e -> {
+            try {
+                seriesPorProducto.clear();
+                fechasGarantiaPorProducto.clear();
+                for (int indice = 0; indice < filasProducto.size(); indice++) {
+                    int filaProducto = filasProducto.get(indice);
+                    int pendiente = (int) parseNumeroInventario(
+                            obtenerValorModelo(modeloProductos, filaProducto, 5));
+                    String codigo = obtenerValorModelo(modeloProductos, filaProducto, 0);
+                    java.util.List<String> series = seriesTrabajo.get(
+                            codigo.toUpperCase(java.util.Locale.ROOT));
+                    if (series == null || series.isEmpty()) {
+                        continue;
+                    }
+                    seriesPorProducto.put(codigo.toUpperCase(java.util.Locale.ROOT),
+                            new java.util.ArrayList<>(series));
+                    fechasGarantiaPorProducto.put(codigo.toUpperCase(java.util.Locale.ROOT),
+                            new java.util.ArrayList<>(fechasTrabajo.get(
+                                    codigo.toUpperCase(java.util.Locale.ROOT))));
+                    if (pendiente > 0) {
+                        modeloProductos.setValueAt(String.valueOf(series.size()), filaProducto, 6);
+                    } else {
+                        actualizarSeriesCapturadas(noOrden,
+                                obtenerValorModelo(modeloProductos, filaProducto, 0), series,
+                                fechasTrabajo.get(codigo.toUpperCase(java.util.Locale.ROOT)));
+                    }
+                }
+                tablaProductos.repaint();
+                dialogo.dispose();
+            } catch (IOException ex) {
+                mostrarError("No se pudieron guardar los números de serie.", ex);
+            }
+        });
+        cancelar.addActionListener(e -> dialogo.dispose());
+
+        tablaLista.setRowSelectionInterval(0, 0);
+        javax.swing.JPanel encabezado = new javax.swing.JPanel(new java.awt.BorderLayout(8, 0));
+        encabezado.setBackground(COLOR_AZUL_OSCURO);
+        javax.swing.JLabel titulo = new javax.swing.JLabel(
+                "CAPTURA DE NÚMEROS DE SERIE");
+        titulo.setForeground(java.awt.Color.WHITE);
+        titulo.setFont(new java.awt.Font("Segoe UI", java.awt.Font.BOLD, 20));
+        encabezado.add(titulo, java.awt.BorderLayout.WEST);
+        javax.swing.JPanel izquierda = new javax.swing.JPanel(new java.awt.BorderLayout(0, 6));
+        izquierda.setBorder(javax.swing.BorderFactory.createTitledBorder("Productos de la recepción"));
+        izquierda.add(new javax.swing.JScrollPane(tablaLista), java.awt.BorderLayout.CENTER);
+        javax.swing.JPanel resumen = new javax.swing.JPanel(
+                new java.awt.GridLayout(1, 3, 12, 0));
+        resumen.setBorder(javax.swing.BorderFactory.createTitledBorder("Producto seleccionado"));
+        javax.swing.JPanel productoResumen = new javax.swing.JPanel(
+                new java.awt.BorderLayout());
+        productoResumen.setOpaque(false);
+        productoResumen.add(productoSeleccionado, java.awt.BorderLayout.CENTER);
+
+        javax.swing.JPanel cantidadResumen = new javax.swing.JPanel(
+                new java.awt.BorderLayout(0, 4));
+        cantidadResumen.setOpaque(false);
+        cantidadResumen.add(new javax.swing.JLabel("Cantidad recibida:"),
+                java.awt.BorderLayout.NORTH);
+        cantidadResumen.add(cantidad, java.awt.BorderLayout.CENTER);
+
+        javax.swing.JPanel seriesResumen = new javax.swing.JPanel(
+                new java.awt.BorderLayout(0, 4));
+        seriesResumen.setOpaque(false);
+        seriesResumen.add(new javax.swing.JLabel("Series capturadas:"),
+                java.awt.BorderLayout.NORTH);
+        javax.swing.JPanel progresoSeries = new javax.swing.JPanel(
+                new java.awt.BorderLayout(0, 4));
+        progresoSeries.setOpaque(false);
+        progresoSeries.add(contador, java.awt.BorderLayout.NORTH);
+        progresoSeries.add(progreso, java.awt.BorderLayout.CENTER);
+        seriesResumen.add(progresoSeries, java.awt.BorderLayout.CENTER);
+        resumen.add(productoResumen);
+        resumen.add(cantidadResumen);
+        resumen.add(seriesResumen);
+        javax.swing.JPanel derecha = new javax.swing.JPanel(new java.awt.BorderLayout(8, 8));
+        javax.swing.JPanel captura = new javax.swing.JPanel(new java.awt.BorderLayout(6, 6));
+        captura.setBorder(javax.swing.BorderFactory.createTitledBorder("Captura de número de serie"));
+        javax.swing.JLabel instruccion = new javax.swing.JLabel(
+                "Escanea o escribe el número de serie:");
+        instruccion.setFont(new java.awt.Font("Segoe UI", java.awt.Font.PLAIN, 11));
+        captura.add(instruccion, java.awt.BorderLayout.NORTH);
+        javax.swing.JPanel filaCaptura = new javax.swing.JPanel(new java.awt.BorderLayout(8, 0));
+        filaCaptura.setPreferredSize(new java.awt.Dimension(0, 42));
+        filaCaptura.add(campoSerie, java.awt.BorderLayout.CENTER);
+        filaCaptura.add(agregar, java.awt.BorderLayout.EAST);
+        captura.add(filaCaptura, java.awt.BorderLayout.CENTER);
+        captura.setPreferredSize(new java.awt.Dimension(0, 94));
+        javax.swing.JPanel superiorDerecha = new javax.swing.JPanel(
+                new java.awt.BorderLayout(0, 8));
+        superiorDerecha.add(resumen, java.awt.BorderLayout.NORTH);
+        superiorDerecha.add(captura, java.awt.BorderLayout.SOUTH);
+        derecha.add(superiorDerecha, java.awt.BorderLayout.NORTH);
+        javax.swing.JPanel registrados = new javax.swing.JPanel(new java.awt.BorderLayout(4, 4));
+        registrados.setBorder(javax.swing.BorderFactory.createTitledBorder("Números de serie registrados"));
+        registrados.add(new javax.swing.JScrollPane(tablaSeries), java.awt.BorderLayout.CENTER);
+        registrados.add(eliminar, java.awt.BorderLayout.SOUTH);
+        derecha.add(registrados, java.awt.BorderLayout.CENTER);
+        javax.swing.JPanel cuerpo = new javax.swing.JPanel(new java.awt.GridLayout(1, 2, 10, 0));
+        cuerpo.setBorder(javax.swing.BorderFactory.createEmptyBorder(10, 10, 10, 10));
+        cuerpo.add(izquierda);
+        cuerpo.add(derecha);
+        javax.swing.JPanel acciones = new javax.swing.JPanel(
+                new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT));
+        acciones.add(cancelar);
+        acciones.add(aceptar);
+        javax.swing.JPanel principal = new javax.swing.JPanel(new java.awt.BorderLayout(0, 6));
+        principal.add(encabezado, java.awt.BorderLayout.NORTH);
+        principal.add(cuerpo, java.awt.BorderLayout.CENTER);
+        principal.add(acciones, java.awt.BorderLayout.SOUTH);
+        dialogo.setContentPane(principal);
+        dialogo.setSize(1000, 620);
+        dialogo.setLocationRelativeTo(null);
+        campoSerie.requestFocusInWindow();
+        dialogo.setVisible(true);
+    }
+
+    private String mostrarDialogoTextoCorto(java.awt.Component padre, String titulo,
+            String textoEtiqueta, String textoInicial) {
+        javax.swing.JTextField campo = new javax.swing.JTextField(textoInicial);
+        campo.setBackground(java.awt.Color.WHITE);
+        campo.setForeground(java.awt.Color.BLACK);
+        campo.setCaretColor(java.awt.Color.BLACK);
+        campo.setBorder(javax.swing.BorderFactory.createCompoundBorder(
+                javax.swing.BorderFactory.createLineBorder(COLOR_AZUL, 1),
+                javax.swing.BorderFactory.createEmptyBorder(4, 7, 4, 7)));
+
+        javax.swing.JDialog dialogo = new javax.swing.JDialog(
+                javax.swing.SwingUtilities.getWindowAncestor(padre),
+                titulo,
+                java.awt.Dialog.ModalityType.APPLICATION_MODAL);
+        javax.swing.JPanel contenido = new javax.swing.JPanel(
+                new java.awt.BorderLayout(0, 12));
+        contenido.setBackground(java.awt.Color.WHITE);
+        contenido.setBorder(javax.swing.BorderFactory.createEmptyBorder(16, 18, 12, 18));
+        javax.swing.JLabel etiqueta = new javax.swing.JLabel(textoEtiqueta);
+        etiqueta.setForeground(COLOR_AZUL_OSCURO);
+        contenido.add(etiqueta, java.awt.BorderLayout.NORTH);
+        contenido.add(campo, java.awt.BorderLayout.CENTER);
+
+        boolean[] serieAceptada = {false};
+        javax.swing.JPanel acciones = new javax.swing.JPanel(
+                new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT, 8, 0));
+        acciones.setBackground(java.awt.Color.WHITE);
+        javax.swing.JButton aceptar = new javax.swing.JButton("Aceptar");
+        javax.swing.JButton cancelar = new javax.swing.JButton("Cancelar");
+        aceptar.addActionListener(e -> {
+            serieAceptada[0] = true;
+            dialogo.dispose();
+        });
+        cancelar.addActionListener(e -> dialogo.dispose());
+        acciones.add(aceptar);
+        acciones.add(cancelar);
+        contenido.add(acciones, java.awt.BorderLayout.SOUTH);
+
+        dialogo.setContentPane(contenido);
+        dialogo.setDefaultCloseOperation(javax.swing.WindowConstants.DISPOSE_ON_CLOSE);
+        dialogo.getRootPane().setDefaultButton(aceptar);
+        dialogo.setSize(420, 170);
+        dialogo.setLocationRelativeTo(padre);
+        javax.swing.SwingUtilities.invokeLater(() -> {
+            campo.requestFocusInWindow();
+            campo.selectAll();
+        });
+        dialogo.setVisible(true);
+        return serieAceptada[0] ? campo.getText().trim() : null;
+    }
+
+    private String mostrarDialogoFechaGarantia(java.awt.Component padre) {
+        return mostrarDialogoFechaGarantia(padre, null);
+    }
+
+    private String mostrarDialogoFechaGarantia(java.awt.Component padre, String fechaInicial) {
+        com.toedter.calendar.JDateChooser selector = crearSelectorFechaGarantia();
+        if (fechaInicial != null && !fechaInicial.isBlank()) {
+            try {
+                selector.setDate(java.util.Date.from(java.time.LocalDate.parse(fechaInicial,
+                        java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+                        .atStartOfDay(java.time.ZoneId.systemDefault()).toInstant()));
+            } catch (java.time.format.DateTimeParseException ex) {
+                throw new IllegalArgumentException("La fecha de garantía almacenada no es válida.", ex);
+            }
+        }
+        javax.swing.JDialog dialogo = new javax.swing.JDialog(
+                javax.swing.SwingUtilities.getWindowAncestor(padre),
+                "Vencimiento de garantía",
+                java.awt.Dialog.ModalityType.APPLICATION_MODAL);
+        javax.swing.JPanel contenido = new javax.swing.JPanel(new java.awt.BorderLayout(0, 12));
+        contenido.setBackground(java.awt.Color.WHITE);
+        contenido.setBorder(javax.swing.BorderFactory.createEmptyBorder(16, 18, 12, 18));
+        javax.swing.JLabel etiqueta = new javax.swing.JLabel("Fecha de vencimiento de garantía:");
+        etiqueta.setForeground(COLOR_AZUL_OSCURO);
+        contenido.add(etiqueta, java.awt.BorderLayout.NORTH);
+        contenido.add(selector, java.awt.BorderLayout.CENTER);
+        boolean[] aceptada = {false};
+        javax.swing.JPanel acciones = new javax.swing.JPanel(
+                new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT, 8, 0));
+        acciones.setBackground(java.awt.Color.WHITE);
+        javax.swing.JButton aceptar = new javax.swing.JButton("Aceptar");
+        javax.swing.JButton cancelar = new javax.swing.JButton("Cancelar");
+        aceptar.addActionListener(e -> {
+            if (selector.getDate() == null) {
+                JOptionPane.showMessageDialog(dialogo, "Selecciona una fecha de garantía.",
+                        "Fecha requerida", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            aceptada[0] = true;
+            dialogo.dispose();
+        });
+        cancelar.addActionListener(e -> dialogo.dispose());
+        acciones.add(aceptar);
+        acciones.add(cancelar);
+        contenido.add(acciones, java.awt.BorderLayout.SOUTH);
+        dialogo.setContentPane(contenido);
+        dialogo.setDefaultCloseOperation(javax.swing.WindowConstants.DISPOSE_ON_CLOSE);
+        dialogo.getRootPane().setDefaultButton(aceptar);
+        dialogo.setSize(470, 210);
+        dialogo.setLocationRelativeTo(padre);
+        dialogo.setVisible(true);
+        if (!aceptada[0]) {
+            return null;
+        }
+        return new java.text.SimpleDateFormat("dd/MM/yyyy").format(selector.getDate());
+    }
+
+    private com.toedter.calendar.JDateChooser crearSelectorFechaGarantia() {
+        com.toedter.calendar.JDateChooser selector = new com.toedter.calendar.JDateChooser();
+        selector.setDateFormatString("dd/MM/yyyy");
+        selector.setDate(new java.util.Date());
+        selector.setPreferredSize(new java.awt.Dimension(220, 30));
+        EstiloAplicacion.estilizarSelectorFecha(selector);
+        selector.setDateFormatString("dd/MM/yyyy");
+        return selector;
+    }
+
+    private String[] mostrarDialogoSerieConGarantia(java.awt.Component padre,
+            String serieInicial, String fechaInicial) {
+        javax.swing.JTextField serie = new javax.swing.JTextField(serieInicial);
+        com.toedter.calendar.JDateChooser fecha = crearSelectorFechaGarantia();
+        if (fechaInicial != null && !fechaInicial.isBlank()) {
+            try {
+                fecha.setDate(java.util.Date.from(java.time.LocalDate.parse(fechaInicial,
+                        java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+                        .atStartOfDay(java.time.ZoneId.systemDefault()).toInstant()));
+            } catch (java.time.format.DateTimeParseException ex) {
+                throw new IllegalArgumentException("La fecha de garantía almacenada no es válida.", ex);
+            }
+        }
+        java.awt.GridLayout layout = new java.awt.GridLayout(4, 1, 0, 5);
+        javax.swing.JPanel campos = new javax.swing.JPanel(layout);
+        campos.setBackground(java.awt.Color.WHITE);
+        javax.swing.JLabel etiquetaSerie = new javax.swing.JLabel("Número de serie:");
+        javax.swing.JLabel etiquetaFecha = new javax.swing.JLabel(
+                "Fecha de vencimiento de garantía (dd/MM/yyyy):");
+        etiquetaSerie.setForeground(COLOR_AZUL_OSCURO);
+        etiquetaFecha.setForeground(COLOR_AZUL_OSCURO);
+        campos.add(etiquetaSerie);
+        campos.add(serie);
+        campos.add(etiquetaFecha);
+        campos.add(fecha);
+
+        javax.swing.JDialog dialogo = new javax.swing.JDialog(
+                javax.swing.SwingUtilities.getWindowAncestor(padre),
+                "Editar serie y garantía",
+                java.awt.Dialog.ModalityType.APPLICATION_MODAL);
+        javax.swing.JPanel contenido = new javax.swing.JPanel(
+                new java.awt.BorderLayout(0, 12));
+        contenido.setBackground(java.awt.Color.WHITE);
+        contenido.setBorder(javax.swing.BorderFactory.createEmptyBorder(16, 18, 12, 18));
+        contenido.add(campos, java.awt.BorderLayout.CENTER);
+        boolean[] aceptada = {false};
+        javax.swing.JPanel acciones = new javax.swing.JPanel(
+                new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT, 8, 0));
+        acciones.setBackground(java.awt.Color.WHITE);
+        javax.swing.JButton aceptar = new javax.swing.JButton("Aceptar");
+        javax.swing.JButton cancelar = new javax.swing.JButton("Cancelar");
+        aceptar.addActionListener(e -> {
+            try {
+                if (fecha.getDate() == null) {
+                    throw new java.time.DateTimeException("Fecha requerida");
+                }
+                aceptada[0] = true;
+                dialogo.dispose();
+            } catch (java.time.format.DateTimeParseException ex) {
+                JOptionPane.showMessageDialog(dialogo,
+                        "Captura la fecha con formato dd/MM/yyyy.",
+                        "Fecha no válida", JOptionPane.WARNING_MESSAGE);
+            }
+        });
+        cancelar.addActionListener(e -> dialogo.dispose());
+        acciones.add(aceptar);
+        acciones.add(cancelar);
+        contenido.add(acciones, java.awt.BorderLayout.SOUTH);
+        dialogo.setContentPane(contenido);
+        dialogo.setDefaultCloseOperation(javax.swing.WindowConstants.DISPOSE_ON_CLOSE);
+        dialogo.getRootPane().setDefaultButton(aceptar);
+        dialogo.setSize(470, 240);
+        dialogo.setLocationRelativeTo(padre);
+        javax.swing.SwingUtilities.invokeLater(() -> {
+            serie.requestFocusInWindow();
+            serie.selectAll();
+        });
+        dialogo.setVisible(true);
+        return aceptada[0] ? new String[]{serie.getText(),
+            new java.text.SimpleDateFormat("dd/MM/yyyy").format(fecha.getDate())} : null;
+    }
+
+    private boolean capturarNumerosSerie(String codigo, String descripcion, int pendiente,
+            java.util.List<String> series) {
+        javax.swing.DefaultListModel<String> modeloSeries = new javax.swing.DefaultListModel<>();
+        series.forEach(modeloSeries::addElement);
+        javax.swing.JList<String> listaSeries = new javax.swing.JList<>(modeloSeries);
+        listaSeries.setSelectionMode(javax.swing.ListSelectionModel.SINGLE_SELECTION);
+        javax.swing.JTextField campoSerie = new javax.swing.JTextField();
+        javax.swing.JButton agregar = new javax.swing.JButton("Agregar");
+        javax.swing.JButton eliminar = new javax.swing.JButton("Eliminar");
+        javax.swing.JLabel contador = new javax.swing.JLabel();
+        Runnable actualizarContador = () -> contador.setText(
+                "Series capturadas: " + modeloSeries.size() + " de " + pendiente);
+        Runnable agregarSerie = () -> {
+            String serie = campoSerie.getText().trim();
+            if (serie.isEmpty()) {
+                return;
+            }
+            if (modeloSeries.contains(serie)) {
+                JOptionPane.showMessageDialog(null, "El número de serie ya fue capturado.",
+                        "Serie duplicada", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            if (modeloSeries.size() >= pendiente) {
+                JOptionPane.showMessageDialog(null,
+                        "No puedes capturar más series que la cantidad pendiente.",
+                        "Límite alcanzado", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            modeloSeries.addElement(serie);
+            campoSerie.setText("");
+            campoSerie.requestFocusInWindow();
+            actualizarContador.run();
+        };
+        agregar.addActionListener(e -> agregarSerie.run());
+        campoSerie.addActionListener(e -> agregarSerie.run());
+        eliminar.addActionListener(e -> {
+            int indice = listaSeries.getSelectedIndex();
+            if (indice >= 0) {
+                modeloSeries.remove(indice);
+                actualizarContador.run();
+            }
+        });
+        actualizarContador.run();
+
+        javax.swing.JPanel captura = new javax.swing.JPanel(new java.awt.BorderLayout(8, 8));
+        captura.setBorder(javax.swing.BorderFactory.createEmptyBorder(10, 10, 10, 10));
+        javax.swing.JPanel entrada = new javax.swing.JPanel(new java.awt.BorderLayout(8, 0));
+        entrada.add(campoSerie, java.awt.BorderLayout.CENTER);
+        entrada.add(agregar, java.awt.BorderLayout.EAST);
+        captura.add(new javax.swing.JLabel("<html><b>" + codigo + "</b> - "
+                + descripcion + "<br>Escanea o captura un número de serie:</html>"),
+                java.awt.BorderLayout.NORTH);
+        captura.add(entrada, java.awt.BorderLayout.CENTER);
+        javax.swing.JPanel lista = new javax.swing.JPanel(new java.awt.BorderLayout(0, 5));
+        lista.add(new javax.swing.JScrollPane(listaSeries), java.awt.BorderLayout.CENTER);
+        javax.swing.JPanel pie = new javax.swing.JPanel(new java.awt.BorderLayout());
+        pie.add(contador, java.awt.BorderLayout.WEST);
+        pie.add(eliminar, java.awt.BorderLayout.EAST);
+        lista.add(pie, java.awt.BorderLayout.SOUTH);
+        captura.add(lista, java.awt.BorderLayout.SOUTH);
+
+        boolean[] aceptado = {false};
+        javax.swing.JDialog dialogo = new javax.swing.JDialog(
+                (java.awt.Frame) null, "Números de serie - " + codigo, true);
+        javax.swing.JButton aceptar = new javax.swing.JButton("Aceptar");
+        javax.swing.JButton cancelar = new javax.swing.JButton("Cancelar");
+        aceptar.addActionListener(e -> {
+            if (modeloSeries.size() > pendiente) {
+                return;
+            }
+            series.clear();
+            for (int indice = 0; indice < modeloSeries.size(); indice++) {
+                series.add(modeloSeries.get(indice));
+            }
+            aceptado[0] = true;
+            dialogo.dispose();
+        });
+        cancelar.addActionListener(e -> dialogo.dispose());
+        javax.swing.JPanel acciones = new javax.swing.JPanel(
+                new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT));
+        acciones.add(cancelar);
+        acciones.add(aceptar);
+        javax.swing.JPanel contenido = new javax.swing.JPanel(new java.awt.BorderLayout(8, 8));
+        contenido.add(captura, java.awt.BorderLayout.CENTER);
+        contenido.add(acciones, java.awt.BorderLayout.SOUTH);
+        dialogo.setContentPane(contenido);
+        dialogo.setSize(520, 430);
+        dialogo.setLocationRelativeTo(null);
+        dialogo.getRootPane().setDefaultButton(agregar);
+        campoSerie.requestFocusInWindow();
+        dialogo.setVisible(true);
+        return aceptado[0];
+    }
+
+    private void registrarSeriesRecepcion(Workbook libro, String noOrden, String fechaTexto,
+            String usuario, String nombreUsuario,
+            javax.swing.table.DefaultTableModel modeloProductos,
+            java.util.Map<String, java.util.List<String>> seriesPorProducto,
+            java.util.Map<String, java.util.List<String>> fechasGarantiaPorProducto) {
+        boolean haySeries = seriesPorProducto.values().stream()
+                .anyMatch(series -> series != null && !series.isEmpty());
+        if (!haySeries) {
+            return;
+        }
+        Sheet hoja = libro.getSheet("SERIES_RECEPCION");
+        if (hoja == null) {
+            hoja = libro.createSheet("SERIES_RECEPCION");
+        }
+        Row encabezado = hoja.getRow(0);
+        if (encabezado == null) {
+            encabezado = hoja.createRow(0);
+        }
+        for (int columna = 0; columna < ENCABEZADOS_SERIES_RECEPCION.length; columna++) {
+            encabezado.getCell(columna, Row.MissingCellPolicy.CREATE_NULL_AS_BLANK)
+                    .setCellValue(ENCABEZADOS_SERIES_RECEPCION[columna]);
+        }
+        String idRecepcion = noOrden + "-" + fechaTexto.replace("/", "") + "-"
+                + java.time.LocalTime.now().toString().replace(":", "").replace(".", "");
+        int siguienteFila = Math.max(1, hoja.getLastRowNum() + 1);
+        for (int fila = 0; fila < modeloProductos.getRowCount(); fila++) {
+            String codigo = obtenerValorModelo(modeloProductos, fila, 0);
+            java.util.List<String> series = seriesPorProducto.get(
+                    codigo.toUpperCase(java.util.Locale.ROOT));
+            java.util.List<String> fechasGarantia = fechasGarantiaPorProducto.get(
+                    codigo.toUpperCase(java.util.Locale.ROOT));
+            if (series == null) {
+                continue;
+            }
+            for (String serie : series) {
+                Row registro = hoja.createRow(siguienteFila++);
+                escribirCelda(registro, 0, idRecepcion);
+                escribirCelda(registro, 1, noOrden);
+                escribirCelda(registro, 2, codigo);
+                escribirCelda(registro, 3, serie);
+                escribirCelda(registro, 4, fechaTexto);
+                escribirCelda(registro, 5, usuario);
+                escribirCelda(registro, 6, nombreUsuario);
+                escribirCelda(registro, 7, fechasGarantia.get(series.indexOf(serie)));
+            }
+        }
+    }
+
+    private java.util.List<String> cargarSeriesRegistradas(String noOrden, String codigo)
+            throws IOException {
+        java.util.List<String> series = new java.util.ArrayList<>();
+        File archivoRegistro = AppConfig.resolveBaseFile("REGISTRORECIBIR.xlsx");
+        if (!archivoRegistro.exists() || archivoRegistro.length() == 0) {
+            return series;
+        }
+            try (FileInputStream fis = new FileInputStream(archivoRegistro);
+                    Workbook libro = new XSSFWorkbook(fis)) {
+                Sheet hoja = libro.getSheet("SERIES_RECEPCION");
+                if (hoja == null) {
+                    return series;
+                }
+                for (Row fila : hoja) {
+                    if (fila.getRowNum() > 0
+                            && noOrden.equalsIgnoreCase(leerCelda(fila, 1))
+                            && codigo.equalsIgnoreCase(leerCelda(fila, 2))
+                            && !leerCelda(fila, 3).isBlank()) {
+                        series.add(leerCelda(fila, 3));
+                    }
+                }
+            }
+            return series;
+        }
+
+    private java.util.List<String> cargarGarantiasRegistradas(String noOrden, String codigo)
+            throws IOException {
+        java.util.List<String> fechas = new java.util.ArrayList<>();
+        File archivoRegistro = AppConfig.resolveBaseFile("REGISTRORECIBIR.xlsx");
+        if (!archivoRegistro.exists() || archivoRegistro.length() == 0) {
+            return fechas;
+        }
+        try (FileInputStream fis = new FileInputStream(archivoRegistro);
+                Workbook libro = new XSSFWorkbook(fis)) {
+            Sheet hoja = libro.getSheet("SERIES_RECEPCION");
+            if (hoja == null) {
+                return fechas;
+            }
+            for (Row fila : hoja) {
+                if (fila.getRowNum() > 0
+                        && noOrden.equalsIgnoreCase(leerCelda(fila, 1))
+                        && codigo.equalsIgnoreCase(leerCelda(fila, 2))
+                        && !leerCelda(fila, 3).isBlank()) {
+                    fechas.add(leerCelda(fila, 7));
+                }
+            }
+        }
+        return fechas;
+    }
+
+    private void actualizarSeriesCapturadas(String noOrden, String codigo,
+                java.util.List<String> series, java.util.List<String> fechasGarantia)
+                throws IOException {
+            verificarRegistroRecepcionDisponible();
+            File archivoRegistro = AppConfig.resolveBaseFile("REGISTRORECIBIR.xlsx");
+            if (!archivoRegistro.exists() || archivoRegistro.length() == 0) {
+                throw new IOException("No existe el registro de recepciones.");
+            }
+            try (FileInputStream fis = new FileInputStream(archivoRegistro);
+                    Workbook libro = new XSSFWorkbook(fis)) {
+                Sheet hoja = libro.getSheet("SERIES_RECEPCION");
+                if (hoja == null) {
+                    throw new IOException("No existe la hoja de series registradas.");
+                }
+                java.util.List<Row> filasProducto = new java.util.ArrayList<>();
+                for (Row fila : hoja) {
+                    if (fila.getRowNum() > 0
+                            && noOrden.equalsIgnoreCase(leerCelda(fila, 1))
+                            && codigo.equalsIgnoreCase(leerCelda(fila, 2))) {
+                        filasProducto.add(fila);
+                    }
+                }
+                for (int indice = 0; indice < series.size(); indice++) {
+                    String serie = series.get(indice);
+                    for (Row fila : hoja) {
+                        if (fila.getRowNum() > 0
+                                && serie.equalsIgnoreCase(leerCelda(fila, 3))
+                                && !filasProducto.contains(fila)) {
+                            throw new IOException("El número de serie " + serie
+                                    + " ya está registrado en otra recepción.");
+                        }
+                    }
+                    Row fila;
+                    if (indice < filasProducto.size()) {
+                        fila = filasProducto.get(indice);
+                    } else {
+                        fila = hoja.createRow(Math.max(1, hoja.getLastRowNum() + 1));
+                        escribirCelda(fila, 0, noOrden + "-SERIE-"
+                                + java.time.LocalTime.now().toString().replace(":", "").replace(".", ""));
+                        escribirCelda(fila, 1, noOrden);
+                        escribirCelda(fila, 2, codigo);
+                        escribirCelda(fila, 4, java.time.LocalDate.now().format(
+                                java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy")));
+                        escribirCelda(fila, 5, SesionActual.usuario());
+                        escribirCelda(fila, 6, SesionActual.nombre());
+                    }
+                    escribirCelda(fila, 3, serie);
+                    escribirCelda(fila, 7, fechasGarantia.get(indice));
+                }
+                for (int indice = series.size(); indice < filasProducto.size(); indice++) {
+                    hoja.removeRow(filasProducto.get(indice));
+                }
+                try (FileOutputStream fos = new FileOutputStream(archivoRegistro)) {
+                    libro.write(fos);
+                }
+            }
+        }
+    private void guardarSeriesCapturadas(String noOrden, String codigo,
+            java.util.List<String> series) throws IOException {
+        verificarRegistroRecepcionDisponible();
+        
+        File archivoRegistro = AppConfig.resolveBaseFile("REGISTRORECIBIR.xlsx");
+        Workbook libro;
+        if (archivoRegistro.exists() && archivoRegistro.length() > 0) {
+            try (FileInputStream fis = new FileInputStream(archivoRegistro)) {
+                libro = new XSSFWorkbook(fis);
+            }
+        } else {
+            libro = new XSSFWorkbook();
+        }
+
+        try (libro) {
+            Sheet hoja = libro.getSheet("SERIES_RECEPCION");
+            if (hoja == null) {
+                hoja = libro.createSheet("SERIES_RECEPCION");
+            }
+            Row encabezado = hoja.getRow(0);
+            if (encabezado == null) {
+                encabezado = hoja.createRow(0);
+            }
+            for (int columna = 0; columna < ENCABEZADOS_SERIES_RECEPCION.length; columna++) {
+                encabezado.getCell(columna, Row.MissingCellPolicy.CREATE_NULL_AS_BLANK)
+                        .setCellValue(ENCABEZADOS_SERIES_RECEPCION[columna]);
+            }
+
+            for (String serie : series) {
+                if (serieYaRegistradaEnHoja(hoja, serie)) {
+                    continue;
+                }
+                Row registro = hoja.createRow(Math.max(1, hoja.getLastRowNum() + 1));
+                escribirCelda(registro, 0, noOrden + "-SERIE-"
+                        + java.time.LocalTime.now().toString().replace(":", "").replace(".", ""));
+                escribirCelda(registro, 1, noOrden);
+                escribirCelda(registro, 2, codigo);
+                escribirCelda(registro, 3, serie);
+                escribirCelda(registro, 4, java.time.LocalDate.now().format(
+                        java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy")));
+                escribirCelda(registro, 5, SesionActual.usuario());
+                escribirCelda(registro, 6, SesionActual.nombre());
+            }
+            try (FileOutputStream fos = new FileOutputStream(archivoRegistro)) {
+                libro.write(fos);
+            }
+        }
+    }
+
+    private boolean serieYaRegistradaEnHoja(Sheet hoja, String serie) {
+        for (Row fila : hoja) {
+            if (fila.getRowNum() > 0 && serie.equalsIgnoreCase(leerCelda(fila, 3))) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     private void verificarRegistroRecepcionDisponible() throws IOException {
         File archivoRegistro = AppConfig.resolveBaseFile("REGISTRORECIBIR.xlsx");
@@ -5205,7 +6240,10 @@ public class PROVEEDORES extends javax.swing.JFrame {
     }//verificarRegistroRecepcionDisponible
 
     private void registrarMovimientosRecepcion(String noOrden,
-            javax.swing.table.DefaultTableModel modeloProductos) throws IOException {
+            javax.swing.table.DefaultTableModel modeloProductos,
+            java.util.Map<String, java.util.List<String>> seriesPorProducto,
+            java.util.Map<String, java.util.List<String>> fechasGarantiaPorProducto)
+            throws IOException {
         File archivoRegistro = AppConfig.resolveBaseFile("REGISTRORECIBIR.xlsx");
         Workbook libro;
         if (archivoRegistro.exists() && archivoRegistro.length() > 0) {
@@ -5281,6 +6319,8 @@ public class PROVEEDORES extends javax.swing.JFrame {
                 escribirCelda(movimiento, 7, formatearCantidadInventario(cantidadRecibida));
                 escribirCelda(movimiento, 8, tipoRecepcion);
             }
+            registrarSeriesRecepcion(libro, noOrden, fechaTexto, usuario, nombreUsuario,
+                    modeloProductos, seriesPorProducto, fechasGarantiaPorProducto);
 
             try (FileOutputStream fos = new FileOutputStream(archivoRegistro)) {
                 libro.write(fos);
@@ -5305,8 +6345,10 @@ public class PROVEEDORES extends javax.swing.JFrame {
         return "";
     }//obtenerProveedorOrden
 
-    private String validarCantidadesARecibir(javax.swing.table.DefaultTableModel modeloProductos) {
+    private String validarCantidadesARecibir(javax.swing.table.DefaultTableModel modeloProductos,
+            java.util.Map<String, java.util.List<String>> seriesPorProducto) {
         boolean tieneCantidad = false;
+        java.util.Set<String> seriesCapturadas = new java.util.HashSet<>();
         for (int fila = 0; fila < modeloProductos.getRowCount(); fila++) {
             double pendiente = parseNumeroInventario(obtenerValorModelo(modeloProductos, fila, 5));
             double recibirAhora = parseNumeroInventario(obtenerValorModelo(modeloProductos, fila, 6));
@@ -5318,9 +6360,108 @@ public class PROVEEDORES extends javax.swing.JFrame {
                 return "La cantidad a recibir del producto " + obtenerValorModelo(modeloProductos, fila, 0)
                         + " no puede ser mayor al pendiente.";
             }
+            java.util.List<String> series = seriesPorProducto.get(
+                    obtenerValorModelo(modeloProductos, fila, 0).toUpperCase(java.util.Locale.ROOT));
+            if (!productoRequiereSerie(obtenerValorModelo(modeloProductos, fila, 0))) {
+                continue;
+            }
+            if (series == null || series.size() != (int) recibirAhora) {
+                return "El producto " + obtenerValorModelo(modeloProductos, fila, 0)
+                        + " debe tener una serie por cada unidad recibida.";
+            }
+            for (String serie : series) {
+                if (!seriesCapturadas.add(serie.toUpperCase(java.util.Locale.ROOT))) {
+                    return "El número de serie " + serie + " está repetido en esta recepción.";
+                }
+                try {
+                    if (serieYaRegistrada(serie)) {
+                        return "El número de serie " + serie + " ya está registrado en el inventario.";
+                    }
+                } catch (IOException ex) {
+                    logger.log(java.util.logging.Level.WARNING,
+                            "No se pudo validar el número de serie " + serie + ".", ex);
+                    return "No se pudo validar el número de serie " + serie + ".";
+                }
+            }
         }
         return tieneCantidad ? null : "Captura al menos una cantidad en la columna RECIBIR AHORA.";
     }//validarCantidadesARecibir
+
+    private boolean productoRequiereSerie(String codigo) {
+        if (codigo == null || codigo.isBlank()) {
+            return false;
+        }
+        File archivoInventarios = INVENTARIO_REPOSITORY.obtenerArchivoInventarios();
+        if (!archivoInventarios.exists()) {
+            return true;
+        }
+        try (FileInputStream fis = new FileInputStream(archivoInventarios);
+                Workbook libro = new XSSFWorkbook(fis)) {
+            Sheet hoja = INVENTARIO_REPOSITORY.obtenerHojaInventarios(libro);
+            for (int fila = 1; fila <= hoja.getLastRowNum(); fila++) {
+                Row producto = hoja.getRow(fila);
+                if (codigo.equalsIgnoreCase(INVENTARIO_REPOSITORY.leerCelda(producto, 0))) {
+                    String valor = INVENTARIO_REPOSITORY.leerCelda(producto, 12);
+                    return valor.isBlank() || !"0".equalsIgnoreCase(valor)
+                            && !"NO".equalsIgnoreCase(valor)
+                            && !"FALSE".equalsIgnoreCase(valor);
+                }
+            }
+        } catch (IOException ex) {
+            logger.log(java.util.logging.Level.WARNING,
+                    "No se pudo consultar si el producto requiere número de serie.", ex);
+            return true;
+        }
+        return true;
+    }
+
+    private boolean serieYaRegistrada(String serie) throws IOException {
+        File archivoRegistro = AppConfig.resolveBaseFile("REGISTRORECIBIR.xlsx");
+        if (!archivoRegistro.exists() || archivoRegistro.length() == 0) {
+            return false;
+        }
+
+        try (FileInputStream fis = new FileInputStream(archivoRegistro);
+                Workbook libro = new XSSFWorkbook(fis)) {
+            Sheet hoja = libro.getSheet("SERIES_RECEPCION");
+            if (hoja == null) {
+                return false;
+            }
+            for (Row fila : hoja) {
+                if (fila.getRowNum() > 0
+                        && serie.equalsIgnoreCase(leerCelda(fila, 3))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean serieYaRegistradaEnOtraFila(String serie, String noOrden,
+            String codigo, String serieAnterior) throws IOException {
+        File archivoRegistro = AppConfig.resolveBaseFile("REGISTRORECIBIR.xlsx");
+        if (!archivoRegistro.exists() || archivoRegistro.length() == 0) {
+            return false;
+        }
+        try (FileInputStream fis = new FileInputStream(archivoRegistro);
+                Workbook libro = new XSSFWorkbook(fis)) {
+            Sheet hoja = libro.getSheet("SERIES_RECEPCION");
+            if (hoja == null) {
+                return false;
+            }
+            for (Row fila : hoja) {
+                String serieGuardada = leerCelda(fila, 3);
+                boolean esFilaActual = noOrden.equalsIgnoreCase(leerCelda(fila, 1))
+                        && codigo.equalsIgnoreCase(leerCelda(fila, 2))
+                        && serieAnterior.equalsIgnoreCase(serieGuardada);
+                if (fila.getRowNum() > 0 && !esFilaActual
+                        && serie.equalsIgnoreCase(serieGuardada)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
 
     private boolean esOrdenCancelada(String estado) {
         return "CANCELADA".equalsIgnoreCase(estado)

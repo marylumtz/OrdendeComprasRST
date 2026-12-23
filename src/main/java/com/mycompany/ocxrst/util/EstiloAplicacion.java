@@ -147,17 +147,25 @@ public final class EstiloAplicacion {
             campo.setOpaque(true);
             campo.setBorder(new CampoTextoBorder());
             campo.setMargin(new java.awt.Insets(4, 10, 4, 10));
+            actualizarColorTextoSeleccionado(campo);
+            campo.addPropertyChangeListener("editable",
+                    evento -> actualizarColorTextoSeleccionado(campo));
             if (campo instanceof javax.swing.JTextField) {
                 java.awt.Dimension preferido = campo.getPreferredSize();
                 campo.setPreferredSize(new java.awt.Dimension(preferido.width, 30));
                 campo.setMinimumSize(new java.awt.Dimension(0, 30));
             }
         }
+
         if (raiz instanceof Container contenedor) {
             for (Component hijo : contenedor.getComponents()) {
                 aplicarEstiloCamposTexto(hijo);
             }
         }
+    }
+
+    private static void actualizarColorTextoSeleccionado(JTextComponent campo) {
+        campo.setSelectedTextColor(campo.isEditable() ? Color.WHITE : campo.getForeground());
     }
 
     private static void anularPintoresFlechaCombo(javax.swing.UIDefaults defaults) {
@@ -538,6 +546,10 @@ public final class EstiloAplicacion {
         UIManager.put("OptionPane.buttonBackground", Color.WHITE);
         UIManager.put("OptionPane.buttonAreaBackground", Color.WHITE);
         UIManager.put("OptionPane.buttonForeground", AZUL_ENCABEZADO);
+        UIManager.put("TextField.selectionForeground", Color.WHITE);
+        UIManager.put("FormattedTextField.selectionForeground", Color.WHITE);
+        UIManager.put("TextArea.selectionForeground", Color.WHITE);
+        UIManager.put("PasswordField.selectionForeground", Color.WHITE);
         UIManager.put("Panel.background", Color.WHITE);
         UIManager.put("FileChooser.openButtonText", "Abrir");
         UIManager.put("FileChooser.saveButtonText", "Guardar");

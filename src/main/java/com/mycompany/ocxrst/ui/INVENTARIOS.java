@@ -149,6 +149,7 @@ public class INVENTARIOS extends javax.swing.JFrame {
         dimensionarBotonDashboard(exportar, 142, 40);
         dimensionarBotonDashboard(actualizar, 142, 40);
         dimensionarBotonDashboard(limpiar, 150, 34);
+        dimensionarBotonDashboard(buscarBotonDashboard("SERIES POR PRODUCTO"), 190, 40);
         dimensionarBotonDashboard(buscarBotonDashboard("ENTRADA DE INVENTARIO"), 240, 40);
         dimensionarBotonDashboard(buscarBotonDashboard("SALIDA DE INVENTARIO"), 240, 40);
     }
@@ -213,9 +214,17 @@ public class INVENTARIOS extends javax.swing.JFrame {
         actualizar.setFont(FUENTE_BOTON);
         actualizar.setBackground(java.awt.Color.WHITE);
         actualizar.addActionListener(e -> cargarTablaInventarioDashboard());
+        javax.swing.JButton series = new javax.swing.JButton("  SERIES POR PRODUCTO",
+                iconoOjo(COLOR_AZUL_OSCURO));
+        series.setForeground(COLOR_AZUL_OSCURO);
+        series.setFont(FUENTE_BOTON);
+        series.setBackground(java.awt.Color.WHITE);
+        series.setToolTipText("Consultar números de serie registrados");
+        series.addActionListener(e -> mostrarSeriesPorProducto());
         acciones.add(nuevo);
         acciones.add(exportar);
         acciones.add(actualizar);
+        acciones.add(series);
         encabezado.add(acciones, java.awt.BorderLayout.EAST);
         dashboard.add(encabezado, java.awt.BorderLayout.NORTH);
 
@@ -532,6 +541,217 @@ public class INVENTARIOS extends javax.swing.JFrame {
         } catch (IOException ex) {
             mostrarError("No se pudo cargar el historial del producto.", ex);
         }
+    }
+
+    private void mostrarSeriesPorProducto() {
+        java.util.List<String[]> registros;
+        try {
+            registros = cargarSeriesRegistradas();
+        } catch (IOException ex) {
+            mostrarError("No se pudo cargar el listado de números de serie.", ex);
+            return;
+        }
+
+        javax.swing.JTextField filtro = new javax.swing.JTextField();
+        filtro.setToolTipText("Buscar por código, descripción, serie u orden de compra");
+        javax.swing.table.DefaultTableModel modelo = new javax.swing.table.DefaultTableModel(
+                new String[]{"CÓDIGO", "DESCRIPCIÓN", "NÚMERO DE SERIE",
+                    "ORDEN DE COMPRA", "FECHA DE RECEPCIÓN", "VENCE GARANTÍA"}, 0) {
+            @Override public boolean isCellEditable(int fila, int columna) {
+                return false;
+            }
+        };
+        javax.swing.JTable tabla = new javax.swing.JTable(modelo); 
+        EstiloAplicacion.aplicarEstiloTabla(tabla);
+        tabla.setAutoResizeMode(javax.swing.JTable.AUTO_RESIZE_LAST_COLUMN);
+        tabla.setRowHeight(25);
+        tabla.getColumnModel().getColumn(0).setPreferredWidth(110);
+        tabla.getColumnModel().getColumn(1).setPreferredWidth(240);
+        tabla.getColumnModel().getColumn(2).setPreferredWidth(210);
+        tabla.getColumnModel().getColumn(3).setPreferredWidth(130);
+        tabla.getColumnModel().getColumn(4).setPreferredWidth(130);
+        tabla.getColumnModel().getColumn(5).setPreferredWidth(140);
+        tabla.setToolTipText("Haz doble clic en una fila para editar el número de serie");
+        tabla.addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override public void mouseClicked(java.awt.event.MouseEvent evento) {
+                if (evento.getClickCount() != 2 || evento.getButton()
+                        != java.awt.event.MouseEvent.BUTTON1) {
+                    return;
+                }
+                int filaVista = tabla.rowAtPoint(evento.getPoint());
+                if (filaVista < 0) {
+                    return;
+                }
+                int filaModelo = tabla.convertRowIndexToModel(filaVista);
+                String codigo = String.valueOf(modelo.getValueAt(filaModelo, 0));
+                String serieAnterior = String.valueOf(modelo.getValueAt(filaModelo, 2));
+                String ordenCompra = String.valueOf(modelo.getValueAt(filaModelo, 3));
+                String nuevaSerie = JOptionPane.showInputDialog(INVENTARIOS.this,
+                        "Editar número de serie:", serieAnterior);
+                if (nuevaSerie == null) {
+                    return;
+                }
+                nuevaSerie = nuevaSerie.trim();
+                if (nuevaSerie.isEmpty() || nuevaSerie.equals(serieAnterior)) {
+                    return;
+                }
+                try {
+                    actualizarSerieRegistrada(codigo, ordenCompra, serieAnterior, nuevaSerie);
+                    modelo.setValueAt(nuevaSerie, filaModelo, 2);
+                } catch (IOException ex) {
+                    mostrarError("No se pudo actualizar el número de serie.", ex);
+                } catch (IllegalArgumentException ex) {
+                    JOptionPane.showMessageDialog(INVENTARIOS.this, ex.getMessage(),
+                            "Serie no válida", JOptionPane.WARNING_MESSAGE);
+                }
+            }
+        });
+
+        Runnable actualizar = () -> {
+            String texto = filtro.getText().trim().toLowerCase(java.util.Locale.ROOT);
+            modelo.setRowCount(0);
+            for (String[] registro : registros) {
+                String completo = String.join(" ", registro).toLowerCase(java.util.Locale.ROOT);
+                if (texto.isEmpty() || completo.contains(texto)) {
+                    modelo.addRow(registro);
+                }
+            }
+        };
+        filtro.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+            @Override public void insertUpdate(javax.swing.event.DocumentEvent evento) {
+                actualizar.run();
+            }
+            @Override public void removeUpdate(javax.swing.event.DocumentEvent evento) {
+                actualizar.run();
+            }
+            @Override public void changedUpdate(javax.swing.event.DocumentEvent evento) {
+                actualizar.run();
+            }
+        });
+        actualizar.run();
+
+        javax.swing.JPanel contenido = new javax.swing.JPanel(new java.awt.BorderLayout(0, 10));
+        contenido.setBorder(javax.swing.BorderFactory.createEmptyBorder(14, 14, 12, 14));
+        javax.swing.JLabel titulo = new javax.swing.JLabel(
+                "<html><b>Series registradas por producto</b><br>"
+                + "<font size='3'>Consulta los números de serie capturados durante las recepciones.</font></html>");
+        titulo.setForeground(COLOR_AZUL_OSCURO);
+        titulo.setFont(FUENTE_TITULO);
+        javax.swing.JPanel busqueda = new javax.swing.JPanel(new java.awt.BorderLayout(8, 0));
+        busqueda.add(new javax.swing.JLabel("Buscar:"), java.awt.BorderLayout.WEST);
+        busqueda.add(filtro, java.awt.BorderLayout.CENTER);
+        javax.swing.JPanel superior = new javax.swing.JPanel(new java.awt.BorderLayout(0, 8));
+        superior.add(titulo, java.awt.BorderLayout.NORTH);
+        superior.add(busqueda, java.awt.BorderLayout.SOUTH);
+        contenido.add(superior, java.awt.BorderLayout.NORTH);
+        contenido.add(new javax.swing.JScrollPane(tabla), java.awt.BorderLayout.CENTER);
+        javax.swing.JLabel resumen = new javax.swing.JLabel();
+        javax.swing.JPanel pie = new javax.swing.JPanel(new java.awt.BorderLayout());
+        pie.add(resumen, java.awt.BorderLayout.WEST);
+        javax.swing.JButton cerrar = new javax.swing.JButton("Cerrar");
+        pie.add(cerrar, java.awt.BorderLayout.EAST);
+        contenido.add(pie, java.awt.BorderLayout.SOUTH);
+
+        javax.swing.JDialog dialogo = new javax.swing.JDialog(this,
+                "Series por producto", true);
+        cerrar.addActionListener(e -> dialogo.dispose());
+        Runnable actualizarResumen = () -> resumen.setText(
+                "Series visibles: " + modelo.getRowCount() + " de " + registros.size());
+        filtro.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+            @Override public void insertUpdate(javax.swing.event.DocumentEvent evento) {
+                actualizarResumen.run();
+            }
+            @Override public void removeUpdate(javax.swing.event.DocumentEvent evento) {
+                actualizarResumen.run();
+            }
+            @Override public void changedUpdate(javax.swing.event.DocumentEvent evento) {
+                actualizarResumen.run();
+            }
+        });
+        actualizarResumen.run();
+        dialogo.add(contenido);
+        dialogo.setSize(930, 560);
+        dialogo.setLocationRelativeTo(this);
+        dialogo.setVisible(true);
+    }
+
+    private java.util.List<String[]> cargarSeriesRegistradas() throws IOException {
+        java.util.Map<String, String> descripciones = new java.util.HashMap<>();
+        File archivoInventarios = obtenerArchivoInventarios();
+        if (archivoInventarios.exists()) {
+            try (Workbook libro = cargarLibro(archivoInventarios)) {
+                Sheet hoja = obtenerHojaInventarios(libro);
+                for (int indice = 1; indice <= hoja.getLastRowNum(); indice++) {
+                    Row fila = hoja.getRow(indice);
+                    String codigo = leerCelda(fila, 0);
+                    if (!codigo.isBlank()) {
+                        descripciones.put(codigo.toUpperCase(java.util.Locale.ROOT),
+                                leerCelda(fila, 1));
+                    }
+                }
+            }
+        }
+
+        java.util.List<String[]> registros = new java.util.ArrayList<>();
+        File archivoRecepciones = AppConfig.resolveBaseFile("REGISTRORECIBIR.xlsx");
+        if (!archivoRecepciones.exists() || archivoRecepciones.length() == 0) {
+            return registros;
+        }
+        try (Workbook libro = cargarLibro(archivoRecepciones)) {
+            Sheet hoja = libro.getSheet("SERIES_RECEPCION");
+            if (hoja == null) {
+                return registros;
+            }
+            for (int indice = 1; indice <= hoja.getLastRowNum(); indice++) {
+                Row fila = hoja.getRow(indice);
+                String codigo = leerCelda(fila, 2);
+                String serie = leerCelda(fila, 3);
+                if (codigo.isBlank() || serie.isBlank()) {
+                    continue;
+                }
+                registros.add(new String[]{codigo,
+                    descripciones.getOrDefault(codigo.toUpperCase(java.util.Locale.ROOT),
+                            "Producto no identificado"),
+                    serie, leerCelda(fila, 1), leerCelda(fila, 4), leerCelda(fila, 7)});
+            }
+        }
+        return registros;
+    }
+
+    private void actualizarSerieRegistrada(String codigo, String ordenCompra,
+            String serieAnterior, String nuevaSerie) throws IOException {
+        File archivoRecepciones = AppConfig.resolveBaseFile("REGISTRORECIBIR.xlsx");
+        if (!archivoRecepciones.exists() || archivoRecepciones.length() == 0) {
+            throw new IOException("No existe el registro de recepciones.");
+        }
+        try (Workbook libro = cargarLibro(archivoRecepciones)) {
+            Sheet hoja = libro.getSheet("SERIES_RECEPCION");
+            if (hoja == null) {
+                throw new IOException("No existe la hoja de series registradas.");
+            }
+            for (Row fila : hoja) {
+                if (fila.getRowNum() == 0) {
+                    continue;
+                }
+                if (nuevaSerie.equalsIgnoreCase(leerCelda(fila, 3))
+                        && !(codigo.equalsIgnoreCase(leerCelda(fila, 2))
+                        && ordenCompra.equalsIgnoreCase(leerCelda(fila, 1))
+                        && serieAnterior.equalsIgnoreCase(leerCelda(fila, 3)))) {
+                    throw new IllegalArgumentException(
+                            "El número de serie ya está registrado para otro producto o recepción.");
+                }
+            }
+            for (Row fila : hoja) {
+                if (codigo.equalsIgnoreCase(leerCelda(fila, 2))
+                        && ordenCompra.equalsIgnoreCase(leerCelda(fila, 1))
+                        && serieAnterior.equalsIgnoreCase(leerCelda(fila, 3))) {
+                    escribirCelda(fila, 3, nuevaSerie);
+                    inventarioRepository.guardarLibro(libro, archivoRecepciones);
+                    return;
+                }
+            }
+        }
+        throw new IOException("No se encontró el registro de la serie seleccionada.");
     }
 
     private void mostrarDetalleMovimiento(javax.swing.JTable tabla, int filaVista) {

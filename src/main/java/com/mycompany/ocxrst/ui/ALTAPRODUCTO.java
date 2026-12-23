@@ -48,6 +48,8 @@ public class ALTAPRODUCTO extends JPanel {
     private final JTextField precio = new JTextField();
     private final JTextField cantidad = new JTextField();
     private final JTextField stockMinimo = new JTextField();
+    private final javax.swing.JCheckBox requiereSerie = new javax.swing.JCheckBox(
+            "Requiere número de serie", true);
     private final JTextArea observaciones = new JTextArea();
     private final JLabel imagen = new JLabel("Agregar imagen", SwingConstants.CENTER);
     private final Runnable volver;
@@ -175,6 +177,7 @@ public class ALTAPRODUCTO extends JPanel {
         panel.add(campo("Cantidad en inventario", cantidad));
         panel.add(campo("Stock mínimo", stockMinimo));
         panel.add(new JLabel("Estado de stock: Disponible"));
+        panel.add(requiereSerie);
         return panel;
     }
 
@@ -266,6 +269,11 @@ public class ALTAPRODUCTO extends JPanel {
             marca.setText(repository.leerCelda(fila, 7));
             stockMinimo.setText(repository.leerCelda(fila, 8));
             observaciones.setText(repository.leerCelda(fila, 9));
+            String requiereSerieGuardado = repository.leerCelda(fila, 12);
+            requiereSerie.setSelected(requiereSerieGuardado.isBlank()
+                    || !"0".equalsIgnoreCase(requiereSerieGuardado)
+                    && !"NO".equalsIgnoreCase(requiereSerieGuardado)
+                    && !"FALSE".equalsIgnoreCase(requiereSerieGuardado));
             rutaImagen = repository.leerCelda(fila, 10);
             if (!rutaImagen.isBlank()) {
                 File archivoImagen = new File(rutaImagen);
@@ -318,7 +326,8 @@ public class ALTAPRODUCTO extends JPanel {
         try {
             repository.guardarProducto(codigo.getText(), descripcion.getText(), texto(unidad),
                     precio.getText(), cantidad.getText(), texto(categoria), marca.getText().trim(),
-                    stockMinimo.getText(), observaciones.getText(), rutaImagen, sku.getText());
+                    stockMinimo.getText(), observaciones.getText(), rutaImagen, sku.getText(),
+                    requiereSerie.isSelected());
             String mensaje = codigoInicial == null || codigoInicial.isBlank()
                     ? "Producto creado correctamente." : "Producto actualizado correctamente.";
             javax.swing.JOptionPane.showMessageDialog(this, mensaje);
@@ -344,6 +353,7 @@ public class ALTAPRODUCTO extends JPanel {
         precio.setText("");
         cantidad.setText("");
         stockMinimo.setText("");
+        requiereSerie.setSelected(true);
         observaciones.setText("");
         categoria.setSelectedIndex(0);
         marca.setText("");

@@ -16,7 +16,8 @@ public class InventarioRepository {
 
     public static final String[] ENCABEZADOS = {
         "CODIGO", "DESCRIPCION", "UNIDAD", "PRECIO_UNITARIO", "CANTIDAD", "ACTIVO",
-        "CATEGORIA", "MARCA", "STOCK_MINIMO", "OBSERVACIONES", "IMAGEN_RUTA", "SKU"
+        "CATEGORIA", "MARCA", "STOCK_MINIMO", "OBSERVACIONES", "IMAGEN_RUTA", "SKU",
+        "REQUIERE_SERIE"
     };
     private static final DataFormatter DATA_FORMATTER = new DataFormatter();
 
@@ -116,7 +117,8 @@ public class InventarioRepository {
 
     public void guardarProducto(String codigo, String descripcion, String unidad,
             String precioUnitario, String cantidad, String categoria, String marca,
-            String stockMinimo, String observaciones, String imagenRuta, String sku) throws IOException {
+            String stockMinimo, String observaciones, String imagenRuta, String sku,
+            boolean requiereSerie) throws IOException {
         String codigoNormalizado = codigo == null ? "" : codigo.trim();
         if (codigoNormalizado.isBlank()) {
             throw new IllegalArgumentException("El código del producto es obligatorio.");
@@ -150,6 +152,7 @@ public class InventarioRepository {
             escribirCelda(fila, 9, observaciones);
             escribirCelda(fila, 10, imagenRuta);
             escribirCelda(fila, 11, sku);
+            escribirCelda(fila, 12, requiereSerie ? "1" : "0");
             guardarLibro(libro, obtenerArchivoInventarios());
         }
     }

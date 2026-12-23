@@ -57,7 +57,7 @@ public final class VisorPDF extends JDialog {
 
             @Override
             public void mouseClicked(java.awt.event.MouseEvent e) {
-                if (java.awt.event.MouseUtilities.isLeftMouseButton(e)) {
+                if (javax.swing.SwingUtilities.isLeftMouseButton(e)) {
                     guardarComo();
                 }
             }
